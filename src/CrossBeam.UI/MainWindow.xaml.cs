@@ -79,6 +79,10 @@ public sealed partial class MainWindow : Window
     ];
 
     private readonly DispatcherTimer _pollTimer;
+    private readonly DispatcherTimer _resizeSaveTimer;
+    private int _pendingWindowWidthPx;
+    private int _pendingWindowHeightPx;
+    private bool _sizeInitialized;
     private bool _dailyUpdateEvaluated;
     private bool _checkingUpdates;
     private int _guideIndex;
@@ -107,6 +111,27 @@ public sealed partial class MainWindow : Window
 
         WorkerClient.Instance.StateUpdated += OnStateUpdated;
 
+        _resizeSaveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        _resizeSaveTimer.Tick += async (_, _) =>
+        {
+            _resizeSaveTimer.Stop();
+            await SaveSessionWindowSizeAsync(_pendingWindowWidthPx, _pendingWindowHeightPx);
+        };
+
+        AppWindow.Changed += (_, args) =>
+        {
+            if (!_sizeInitialized || !args.DidSizeChange) return;
+            if (AppWindow.Presenter is OverlappedPresenter op && op.State != OverlappedPresenterState.Restored) return;
+            var sz = AppWindow.Size;
+            if (sz.Width >= 640 && sz.Height >= 420)
+            {
+                _pendingWindowWidthPx = sz.Width;
+                _pendingWindowHeightPx = sz.Height;
+                _resizeSaveTimer.Stop();
+                _resizeSaveTimer.Start();
+            }
+        };
+
         _pollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
         _pollTimer.Tick += async (_, _) => await WorkerClient.Instance.RefreshAsync();
         _pollTimer.Start();
@@ -114,6 +139,11 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _pollTimer.Stop();
+            if (_resizeSaveTimer.IsEnabled)
+            {
+                _resizeSaveTimer.Stop();
+                FlushSessionWindowSize(_pendingWindowWidthPx, _pendingWindowHeightPx);
+            }
             WorkerClient.Instance.StateUpdated -= OnStateUpdated;
             SystemBackdrop = null;
             // Exit cleanly on the next dispatcher tick so WinUI 3 finishes tearing down DWM/COM with zero freeze.
@@ -149,11 +179,40 @@ public sealed partial class MainWindow : Window
             if (dpi >= 96) scale = dpi / 96.0;
 
             var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-            int desiredW = (int)Math.Round(1060 * scale);
-            int desiredH = (int)Math.Round(620 * scale);
 
-            int w = Math.Clamp(desiredW, Math.Min(820, area.Width), (int)(area.Width * 0.90));
-            int h = Math.Clamp(desiredH, Math.Min(500, area.Height), (int)(area.Height * 0.84));
+            int? sessionW = null;
+            int? sessionH = null;
+            if (Process.GetProcessesByName("CrossBeam.Worker").Length > 0)
+            {
+                try
+                {
+                    var resp = Task.Run(() => WorkerIpcSerializer.SendAsync(
+                        WorkerIpcRequest.Create(IpcCommand.GetState), timeoutMs: 150)).GetAwaiter().GetResult();
+                    var snap = resp?.ReadData<WorkerStateSnapshot>();
+                    if (snap is not null && snap.LastWindowWidthPx >= 640 && snap.LastWindowHeightPx >= 420)
+                    {
+                        sessionW = snap.LastWindowWidthPx;
+                        sessionH = snap.LastWindowHeightPx;
+                    }
+                }
+                catch { }
+            }
+
+            int w;
+            int h;
+            if (sessionW is int sw && sessionH is int sh)
+            {
+                w = Math.Clamp(sw, Math.Min(640, area.Width), area.Width);
+                h = Math.Clamp(sh, Math.Min(420, area.Height), area.Height);
+            }
+            else
+            {
+                int desiredW = (int)Math.Round(1060 * scale);
+                int desiredH = (int)Math.Round(675 * scale);
+                w = Math.Clamp(desiredW, Math.Min(820, area.Width), (int)(area.Width * 0.92));
+                h = Math.Clamp(desiredH, Math.Min(500, area.Height), (int)(area.Height * 0.92));
+            }
+
             int x = area.X + Math.Max(0, (area.Width - w) / 2);
             int y = area.Y + Math.Max(0, (area.Height - h) / 2);
 
@@ -161,8 +220,36 @@ public sealed partial class MainWindow : Window
         }
         catch
         {
-            AppWindow.Resize(new Windows.Graphics.SizeInt32(1060, 620));
+            AppWindow.Resize(new Windows.Graphics.SizeInt32(1060, 675));
         }
+        finally
+        {
+            _sizeInitialized = true;
+        }
+    }
+
+    private static async Task SaveSessionWindowSizeAsync(int w, int h)
+    {
+        if (w < 640 || h < 420) return;
+        try
+        {
+            await WorkerIpcSerializer.SendAsync(
+                WorkerIpcRequest.Create(IpcCommand.SetWindowSize, new WindowSizePayload { WidthPx = w, HeightPx = h }),
+                timeoutMs: 250).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
+    private static void FlushSessionWindowSize(int w, int h)
+    {
+        if (w < 640 || h < 420) return;
+        try
+        {
+            Task.Run(() => WorkerIpcSerializer.SendAsync(
+                WorkerIpcRequest.Create(IpcCommand.SetWindowSize, new WindowSizePayload { WidthPx = w, HeightPx = h }),
+                timeoutMs: 100)).GetAwaiter().GetResult();
+        }
+        catch { }
     }
 
     private void OnStateUpdated(WorkerStateSnapshot state, bool online)

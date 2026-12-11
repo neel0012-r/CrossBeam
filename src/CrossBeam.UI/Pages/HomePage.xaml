@@ -4,8 +4,8 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
-        <StackPanel Spacing="16" Margin="24,10,24,24">
-            <TextBlock Text="Home" Style="{ThemeResource TitleLargeTextBlockStyle}" Margin="0,0,0,2" />
+        <StackPanel Spacing="12" Margin="24,8,24,18">
+            <TextBlock Text="Home" Style="{ThemeResource TitleLargeTextBlockStyle}" Margin="0,0,0,0" />
 
             <!-- Top PC & Status Banner -->
             <Border Style="{StaticResource SettingsCardStyle}">
@@ -70,7 +70,7 @@
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
 
-                            <Border Grid.Column="0" Background="White" CornerRadius="10" Padding="8" Width="148" Height="148">
+                            <Border Grid.Column="0" Background="White" CornerRadius="10" Padding="8" Width="138" Height="138">
                                 <Image x:Name="QrCodeImage" Stretch="Uniform" />
                             </Border>
 
@@ -111,7 +111,7 @@
                             BorderThickness="1"
                             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                             Background="{ThemeResource SubtleFillColorSecondaryBrush}"
-                            Padding="14,18">
+                            Padding="14,12">
                             <StackPanel Spacing="6" HorizontalAlignment="Center">
                                 <FontIcon Glyph="&#xE898;" FontSize="22" Foreground="#38BDF8" HorizontalAlignment="Center" />
                                 <TextBlock Text="Drop files, folders, or links here" FontWeight="SemiBold" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />

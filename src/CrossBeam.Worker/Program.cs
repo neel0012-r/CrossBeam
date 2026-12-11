@@ -59,6 +59,8 @@ internal static class Program
         pocketStore.PruneExpiredStaging(TimeSpan.FromDays(7));
 
         long revision = 1;
+        int sessionWindowW = 0;
+        int sessionWindowH = 0;
         object pairLock = new();
         PairingSession activePair = bondManager.CreatePairingSession();
 
@@ -325,6 +327,13 @@ internal static class Program
                     await server.NotifyPocketUpdatedAsync().ConfigureAwait(false);
                     return WorkerIpcResponse.Ok(BuildStateSnapshot());
 
+                case IpcCommand.SetWindowSize:
+                    var sz = req.ReadPayload<WindowSizePayload>();
+                    if (sz is null || sz.WidthPx < 640 || sz.HeightPx < 420) return WorkerIpcResponse.Fail("Invalid window size");
+                    Volatile.Write(ref sessionWindowW, sz.WidthPx);
+                    Volatile.Write(ref sessionWindowH, sz.HeightPx);
+                    return WorkerIpcResponse.OkEmpty();
+
                 case IpcCommand.RevokeAll:
                     foreach (var d in bondManager.GetDevices())
                         await server.NotifyDeviceRevokedAsync(d.Id).ConfigureAwait(false);
@@ -360,6 +369,8 @@ internal static class Program
             return new WorkerStateSnapshot
             {
                 Revision = Interlocked.Read(ref revision),
+                LastWindowWidthPx = Volatile.Read(ref sessionWindowW),
+                LastWindowHeightPx = Volatile.Read(ref sessionWindowH),
                 IsRunning = server.IsRunning,
                 Port = boundPort,
                 LanIp = LanAddressResolver.GetPreferredLanIPv4().ToString(),

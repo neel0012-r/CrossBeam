@@ -21,7 +21,8 @@ public enum IpcCommand
     ClearHistory = 11,
     RevokeAll = 12,
     ShutdownWorker = 13,
-    DeleteItem = 14
+    DeleteItem = 14,
+    SetWindowSize = 15
 }
 
 public sealed class WorkerIpcRequest
@@ -88,9 +89,17 @@ public sealed class DeleteItemPayload
     public string ItemId { get; set; } = string.Empty;
 }
 
+public sealed class WindowSizePayload
+{
+    public int WidthPx { get; set; }
+    public int HeightPx { get; set; }
+}
+
 public sealed class WorkerStateSnapshot
 {
     public long Revision { get; set; }
+    public int LastWindowWidthPx { get; set; }
+    public int LastWindowHeightPx { get; set; }
     public bool IsRunning { get; set; }
     public int Port { get; set; }
     public string LanIp { get; set; } = string.Empty;
