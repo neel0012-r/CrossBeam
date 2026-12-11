@@ -1,0 +1,50 @@
+<Page
+    x:Class="CrossBeam.UI.Pages.TransfersPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+        <StackPanel Spacing="16" Margin="24,10,24,24">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="Transfers" Style="{ThemeResource TitleLargeTextBlockStyle}" />
+                <Button Grid.Column="1" Content="Clear history" VerticalAlignment="Center" Click="ClearHistoryBtn_Click" />
+            </Grid>
+
+            <!-- Send Directly from App Card -->
+            <Border Style="{StaticResource SettingsCardStyle}" AllowDrop="True" DragOver="DropZone_DragOver" Drop="DropZone_Drop">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="Send from this PC" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="15" />
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <TextBox x:Name="TextBeamBox" Grid.Column="0" PlaceholderText="Paste text or link to send to your phone..." />
+                        <Button Grid.Column="1" Content="Send Text" Style="{ThemeResource AccentButtonStyle}" Click="BeamTextBtn_Click" />
+                        <Button Grid.Column="2" Content="Send Files..." Click="PickFilesBtn_Click" />
+                    </Grid>
+                    <TextBlock Text="You can also drop files or folders directly onto this card." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Search & Filter -->
+            <StackPanel Orientation="Horizontal" Spacing="10">
+                <TextBox x:Name="FilterBox" Width="260" PlaceholderText="Search transfers..." TextChanged="FilterBox_TextChanged" />
+                <ComboBox x:Name="DirectionFilter" SelectedIndex="0" SelectionChanged="DirectionFilter_SelectionChanged">
+                    <ComboBoxItem Content="All items" />
+                    <ComboBoxItem Content="Sent to Phone" />
+                    <ComboBoxItem Content="Received on PC" />
+                </ComboBox>
+            </StackPanel>
+
+            <StackPanel x:Name="TransfersListPanel" Spacing="8" />
+            <TextBlock x:Name="EmptyStateText" Text="No matching transfers found." Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

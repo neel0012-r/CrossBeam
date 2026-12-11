@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.cache
+TestResults/
+*.log
+.superpowers/
+publish/
+
+tools/*.exe
+*.exe

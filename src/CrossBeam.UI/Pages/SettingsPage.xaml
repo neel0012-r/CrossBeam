@@ -1,0 +1,137 @@
+<Page
+    x:Class="CrossBeam.UI.Pages.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+        <StackPanel Spacing="14" Margin="24,10,24,24">
+            <TextBlock Text="Settings" Style="{ThemeResource TitleLargeTextBlockStyle}" Margin="0,0,0,4" />
+
+            <!-- Screen Edge Trigger Card -->
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel Spacing="14">
+                    <TextBlock Text="Screen edge trigger" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="15" />
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Show drop pill on drag" FontWeight="SemiBold" />
+                            <TextBlock Text="Stays hidden until you hold &amp; drag a file, photo, or link to the screen edge." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ToggleSwitch x:Name="EnableTriggerSwitch" Grid.Column="1" MinWidth="0" Toggled="OnSettingChanged" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="210" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Screen edge position" FontWeight="SemiBold" />
+                            <TextBlock Text="Choose which edge reveals the drop pill." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ComboBox x:Name="EdgeSideCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                            <ComboBoxItem Content="Right Edge (Default)" />
+                            <ComboBoxItem Content="Left Edge" />
+                            <ComboBoxItem Content="Top Edge" />
+                        </ComboBox>
+                    </Grid>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="210" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Edge position offset" FontWeight="SemiBold" />
+                            <TextBlock Text="Adjust where along the edge the drop zone sits." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Slider x:Name="OffsetSlider" Grid.Column="1" Minimum="5" Maximum="85" Value="28" ValueChanged="OnSliderChanged" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="210" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Trigger zone size" FontWeight="SemiBold" />
+                            <TextBlock Text="How wide the invisible catch area is along the edge." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Slider x:Name="LengthSlider" Grid.Column="1" Minimum="10" Maximum="80" Value="25" ValueChanged="OnSliderChanged" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+
+            <!-- Multi-Device Delivery Mode Card -->
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <Grid ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="220" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="When sending to multiple phones" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="15" />
+                        <TextBlock Text="Choose whether drops go to your default phone, all phones, or ask on drop." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <ComboBox x:Name="DeliveryModeCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged">
+                        <ComboBoxItem Content="Send to default phone" />
+                        <ComboBoxItem Content="Send to all phones" />
+                        <ComboBoxItem Content="Ask every time on drop" />
+                    </ComboBox>
+                </Grid>
+            </Border>
+
+            <!-- Background Behavior -->
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Shortcuts &amp; background efficiency" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="15" />
+                    <ToggleSwitch x:Name="AutoStartSwitch" Header="Launch background listener when Windows starts" Toggled="OnSettingChanged" />
+                    <ToggleSwitch x:Name="TrimRamSwitch" Header="Trim idle background memory automatically" Toggled="OnSettingChanged" />
+                    <ToggleSwitch x:Name="HotkeySwitch" Header="Quick-send clipboard shortcut (Ctrl + Alt + B)" Toggled="OnSettingChanged" />
+                    <ToggleSwitch x:Name="AutoCopySwitch" Header="Auto-copy text received from phone to PC clipboard" Toggled="OnSettingChanged" />
+                    <ToggleSwitch x:Name="ToastSwitch" Header="Show subtle corner toast when items arrive" Toggled="OnSettingChanged" />
+                </StackPanel>
+            </Border>
+
+            <!-- Storage & Network -->
+            <Border Style="{StaticResource SettingsCardStyle}">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="PC name, downloads &amp; Wi-Fi" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="15" />
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="PcNameBox" Header="Desktop display name (shown on phone)" MaxLength="40" />
+                        <Button x:Name="SavePcNameBtn" Grid.Column="1" Content="Save Name" VerticalAlignment="Bottom" Click="SavePcNameBtn_Click" />
+                    </Grid>
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="DownloadDirBox" IsReadOnly="True" Header="Save received files in" />
+                        <Button Grid.Column="1" Content="Change..." VerticalAlignment="Bottom" Click="BrowseFolderBtn_Click" />
+                        <Button Grid.Column="2" Content="Open" VerticalAlignment="Bottom" Click="OpenFolderBtn_Click" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="140" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="PortBox" Header="Local Wi-Fi port" />
+                        <Button x:Name="ApplyPortBtn" Grid.Column="1" Content="Apply" VerticalAlignment="Bottom" Click="ApplyPortBtn_Click" />
+                        <Button x:Name="FirewallBtn" Grid.Column="2" Content="Allow in Windows Firewall" Style="{ThemeResource AccentButtonStyle}" VerticalAlignment="Bottom" Click="FirewallBtn_Click" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

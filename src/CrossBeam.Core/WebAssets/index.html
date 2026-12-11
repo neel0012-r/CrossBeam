@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1115" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CrossBeam" />
+  <link rel="icon" type="image/png" href="/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="stylesheet" href="/app.css" />
+  <title>CrossBeam</title>
+</head>
+<body style="background:#0f1115;color:#eef2f7;">
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="/icon-192.png" alt="CrossBeam" width="32" height="32" />
+        <div>
+          <div class="brand-title">CrossBeam</div>
+          <div id="pcSubtitle" class="brand-sub">Connecting...</div>
+        </div>
+      </div>
+      <div id="statusPill" class="pill pill-warn">
+        <span class="dot"></span>
+        <span id="statusText">Starting</span>
+      </div>
+    </header>
+
+    <!-- Initial Boot Card -->
+    <section id="bootView" class="card">
+      <div class="pending-box">
+        <div class="spinner"></div>
+        <div>
+          <div class="pending-title">Connecting to PC</div>
+          <div class="muted">Establishing local Wi-Fi link...</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pairing View -->
+    <section id="pairView" class="card hidden">
+      <h1>Pair this phone</h1>
+      <p class="muted">Create a private one-time Wi-Fi bond with your Windows PC.</p>
+      <label class="field-label" for="deviceNameInput">Phone name</label>
+      <input id="deviceNameInput" class="input" type="text" maxlength="40" placeholder="e.g. My Phone" />
+      <button id="pairBtn" class="btn btn-primary btn-full" type="button">Pair with PC</button>
+      <div id="pairPendingBox" class="pending-box hidden">
+        <div class="spinner"></div>
+        <div>
+          <div class="pending-title">Waiting for approval</div>
+          <div class="muted">Click <strong>Allow</strong> on your Windows CrossBeam window.</div>
+        </div>
+      </div>
+      <p id="pairError" class="error-text hidden"></p>
+    </section>
+
+    <!-- Unpaired Help View -->
+    <section id="unpairedView" class="card hidden">
+      <h1>Not paired</h1>
+      <p class="muted">Open <strong>CrossBeam</strong> on your Windows PC and scan the QR code on the Home tab.</p>
+    </section>
+
+    <!-- Main Portal -->
+    <section id="portalView" class="stack hidden">
+      <div id="homeTip" class="tip-banner hidden">
+        <span>Add to Home Screen in your browser menu to keep one-tap access.</span>
+        <button id="dismissTipBtn" class="icon-btn" type="button" aria-label="Dismiss">✕</button>
+      </div>
+
+      <!-- Device Bar -->
+      <section class="card device-bar">
+        <div class="device-meta">
+          <span class="muted small">Paired as</span>
+          <strong id="myDeviceNameLabel" class="device-name">My Phone</strong>
+        </div>
+        <button id="renamePhoneBtn" class="btn btn-ghost btn-sm" type="button">Rename</button>
+      </section>
+
+      <!-- Inline Rename Sheet -->
+      <section id="renameSheet" class="card hidden">
+        <div class="sheet-row">
+          <input id="renameInput" class="input" type="text" maxlength="40" placeholder="Enter phone name" />
+          <button id="saveRenameBtn" class="btn btn-primary btn-sm" type="button">Save</button>
+          <button id="cancelRenameBtn" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+        </div>
+      </section>
+
+      <!-- Send Card -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Send to PC</h2>
+          <span class="subtle-tag">All file types</span>
+        </div>
+
+        <div class="action-grid">
+          <label class="action-btn action-btn-primary">
+            <input id="fileInput" type="file" multiple hidden />
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>Choose Files</span>
+          </label>
+
+          <label class="action-btn">
+            <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden />
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            <span>Camera</span>
+          </label>
+        </div>
+
+        <div id="uploadProgressWrap" class="progress-wrap hidden">
+          <div class="progress-meta">
+            <span id="uploadFileName">Uploading...</span>
+            <span id="uploadStats">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="uploadBar" class="progress-fill"></div>
+          </div>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="text-compose">
+          <textarea id="textInput" class="textarea" rows="2" placeholder="Paste text, link, or OTP to send to PC..."></textarea>
+          <div class="compose-actions">
+            <button id="pasteBtn" class="btn btn-ghost btn-sm" type="button">Paste</button>
+            <button id="sendTextBtn" class="btn btn-primary btn-sm" type="button">Send Text</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- History / Pocket Card -->
+      <section class="card">
+        <div class="card-head">
+          <h2>Transfers</h2>
+          <button id="refreshBtn" class="btn btn-ghost btn-sm" type="button">Refresh</button>
+        </div>
+
+        <div class="segmented" role="tablist">
+          <button class="seg-btn active" data-filter="all" type="button">All</button>
+          <button class="seg-btn" data-filter="PcToPhone" type="button">From PC</button>
+          <button class="seg-btn" data-filter="PhoneToPc" type="button">Sent</button>
+        </div>
+
+        <div id="pocketList" class="pocket-list">
+          <div class="empty-state">No transfers yet. Drag a file to your PC edge or upload one above.</div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,668 @@
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using CrossBeam.Core.Edge;
+
+namespace CrossBeam.Worker.Native;
+
+internal static class Win32Interop
+{
+    public const int WS_POPUP = unchecked((int)0x80000000);
+    public const int WS_EX_TOPMOST = 0x00000008;
+    public const int WS_EX_TOOLWINDOW = 0x00000080;
+    public const int WS_EX_LAYERED = 0x00080000;
+    public const int WS_EX_TRANSPARENT = 0x00000020;
+    public const int WS_EX_NOACTIVATE = 0x08000000;
+
+    public const int SW_HIDE = 0;
+    public const int SW_SHOWNOACTIVATE = 4;
+
+    public const uint SWP_NOACTIVATE = 0x0010;
+    public const uint SWP_SHOWWINDOW = 0x0040;
+    public const uint SWP_HIDEWINDOW = 0x0080;
+
+    public const int LWA_ALPHA = 0x02;
+    public const int ULW_ALPHA = 0x02;
+    public const byte AC_SRC_OVER = 0x00;
+    public const byte AC_SRC_ALPHA = 0x01;
+
+    public const uint WM_DESTROY = 0x0002;
+    public const uint WM_COMMAND = 0x0111;
+    public const uint WM_TIMER = 0x0113;
+    public const uint WM_DISPLAYCHANGE = 0x007E;
+    public const uint WM_DPICHANGED = 0x02E0;
+    public const uint WM_HOTKEY = 0x0312;
+    public const uint WM_RBUTTONUP = 0x0205;
+    public const uint WM_LBUTTONDBLCLK = 0x0203;
+    public const uint WM_MOUSEMOVE = 0x0200;
+    public const uint WM_LBUTTONDOWN = 0x0201;
+    public const uint WM_LBUTTONUP = 0x0202;
+    public const uint WM_APP = 0x8000;
+
+    public const int WH_MOUSE_LL = 14;
+    public const uint IMAGE_ICON = 1;
+    public const uint LR_LOADFROMFILE = 0x0010;
+
+    public const uint MOD_ALT = 0x0001;
+    public const uint MOD_CONTROL = 0x0002;
+    public const uint MOD_NOREPEAT = 0x4000;
+
+    public const uint NIM_ADD = 0x00000000;
+    public const uint NIM_MODIFY = 0x00000001;
+    public const uint NIM_DELETE = 0x00000002;
+    public const uint NIF_MESSAGE = 0x00000001;
+    public const uint NIF_ICON = 0x00000002;
+    public const uint NIF_TIP = 0x00000004;
+
+    public const uint MF_STRING = 0x0000;
+    public const uint MF_SEPARATOR = 0x0800;
+    public const uint TPM_RIGHTALIGN = 0x0008;
+    public const uint TPM_BOTTOMALIGN = 0x0020;
+
+    public const uint CF_UNICODETEXT = 13;
+    public const uint CF_DIB = 8;
+    public const uint CF_HDROP = 15;
+    public const uint GMEM_MOVEABLE = 0x0002;
+
+    public const int DROPEFFECT_NONE = 0;
+    public const int DROPEFFECT_COPY = 1;
+
+    public static readonly nint HWND_TOPMOST = new(-1);
+
+    public delegate nint WndProcDelegate(nint hWnd, uint msg, nint wParam, nint lParam);
+    public delegate nint LowLevelMouseProc(int nCode, nint wParam, nint lParam);
+    public delegate bool MonitorEnumProc(nint hMonitor, nint hdcMonitor, ref RECT lprcMonitor, nint dwData);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSLLHOOKSTRUCT
+    {
+        public POINT pt;
+        public uint mouseData;
+        public uint flags;
+        public uint time;
+        public nuint dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WNDCLASSEXW
+    {
+        public uint cbSize;
+        public uint style;
+        public WndProcDelegate lpfnWndProc;
+        public int cbClsExtra;
+        public int cbWndExtra;
+        public nint hInstance;
+        public nint hIcon;
+        public nint hCursor;
+        public nint hbrBackground;
+        public string? lpszMenuName;
+        public string lpszClassName;
+        public nint hIconSm;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int x, y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE { public int cx, cy; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MSG
+    {
+        public nint hwnd;
+        public uint message;
+        public nint wParam;
+        public nint lParam;
+        public uint time;
+        public POINT pt;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BLENDFUNCTION
+    {
+        public byte BlendOp;
+        public byte BlendFlags;
+        public byte SourceConstantAlpha;
+        public byte AlphaFormat;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct MONITORINFO
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct NOTIFYICONDATAW
+    {
+        public uint cbSize;
+        public nint hWnd;
+        public uint uID;
+        public uint uFlags;
+        public uint uCallbackMessage;
+        public nint hIcon;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
+        public string szTip;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER
+    {
+        public uint biSize;
+        public int biWidth;
+        public int biHeight;
+        public ushort biPlanes;
+        public ushort biBitCount;
+        public uint biCompression;
+        public uint biSizeImage;
+        public int biXPelsPerMeter;
+        public int biYPelsPerMeter;
+        public uint biClrUsed;
+        public uint biClrImportant;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFO
+    {
+        public BITMAPINFOHEADER bmiHeader;
+        public uint bmiColors;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ICONINFO
+    {
+        public bool fIcon;
+        public int xHotspot;
+        public int yHotspot;
+        public nint hbmMask;
+        public nint hbmColor;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GdiplusStartupInput
+    {
+        public uint GdiplusVersion;
+        public nint DebugEventCallback;
+        public int SuppressBackgroundThread;
+        public int SuppressExternalCodecs;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RectF
+    {
+        public float X, Y, Width, Height;
+        public RectF(float x, float y, float w, float h) { X = x; Y = y; Width = w; Height = h; }
+    }
+
+    [ComImport]
+    [Guid("00000122-0000-0000-C000-000000000046")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    public interface IDropTarget
+    {
+        [PreserveSig]
+        int DragEnter([In, MarshalAs(UnmanagedType.Interface)] IDataObject pDataObj, [In] uint grfKeyState, [In] POINT pt, [In, Out] ref int pdwEffect);
+        [PreserveSig]
+        int DragOver([In] uint grfKeyState, [In] POINT pt, [In, Out] ref int pdwEffect);
+        [PreserveSig]
+        int DragLeave();
+        [PreserveSig]
+        int Drop([In, MarshalAs(UnmanagedType.Interface)] IDataObject pDataObj, [In] uint grfKeyState, [In] POINT pt, [In, Out] ref int pdwEffect);
+    }
+
+    // Kernel32
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint GetModuleHandleW(string? lpModuleName);
+
+    [DllImport("kernel32.dll")]
+    public static extern nint GetCurrentProcess();
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetProcessWorkingSetSize(nint hProcess, nint dwMinimumWorkingSetSize, nint dwMaximumWorkingSetSize);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern nint GlobalAlloc(uint uFlags, nuint dwBytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern nint GlobalLock(nint hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GlobalUnlock(nint hMem);
+
+    [DllImport("kernel32.dll")]
+    public static extern nuint GlobalSize(nint hMem);
+
+    // User32
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern ushort RegisterClassExW(ref WNDCLASSEXW lpWndClass);
+
+    [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern nint CreateWindowExW(
+        int dwExStyle, string lpClassName, string lpWindowName, int dwStyle,
+        int x, int y, int nWidth, int nHeight, nint hWndParent, nint hMenu, nint hInstance, nint lpParam);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint DefWindowProcW(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    public static extern int GetMessageW(out MSG lpMsg, nint hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+    [DllImport("user32.dll")]
+    public static extern bool TranslateMessage(ref MSG lpMsg);
+
+    [DllImport("user32.dll")]
+    public static extern nint DispatchMessageW(ref MSG lpMsg);
+
+    [DllImport("user32.dll")]
+    public static extern void PostQuitMessage(int nExitCode);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool PostMessageW(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetLayeredWindowAttributes(nint hwnd, uint crKey, byte bAlpha, uint dwFlags);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UpdateLayeredWindow(
+        nint hWnd, nint hdcDst, ref POINT pptDst, ref SIZE psize,
+        nint hdcSrc, ref POINT pptSrc, uint crKey, ref BLENDFUNCTION pblend, uint dwFlags);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetTimer(nint hWnd, nint nIDEvent, uint uElapse, nint lpTimerFunc);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool KillTimer(nint hWnd, nint uIDEvent);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EnumDisplayMonitors(nint hdc, nint lprcClip, MonitorEnumProc lpfnEnum, nint dwData);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorInfoW(nint hMonitor, ref MONITORINFO lpmi);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool RegisterHotKey(nint hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnregisterHotKey(nint hWnd, int id);
+
+    [DllImport("user32.dll")]
+    public static extern nint CreatePopupMenu();
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AppendMenuW(nint hMenu, uint uFlags, nuint uIDNewItem, string? lpNewItem);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyMenu(nint hMenu);
+
+    [DllImport("user32.dll")]
+    public static extern uint TrackPopupMenu(nint hMenu, uint uFlags, int x, int y, int nReserved, nint hWnd, nint prcRect);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetForegroundWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetCursorPos(out POINT lpPoint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool OpenClipboard(nint hWndNewOwner);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool CloseClipboard();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll")]
+    public static extern nint SetClipboardData(uint uFormat, nint hMem);
+
+    [DllImport("user32.dll")]
+    public static extern nint GetClipboardData(uint uFormat);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsClipboardFormatAvailable(uint format);
+
+    [DllImport("user32.dll")]
+    public static extern nint CreateIconIndirect(ref ICONINFO piconinfo);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DestroyIcon(nint hIcon);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint LoadImageW(nint hInst, string name, uint type, int cx, int cy, uint fuLoad);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern nint SetWindowsHookExW(int idHook, LowLevelMouseProc lpfn, nint hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UnhookWindowsHookEx(nint hhk);
+
+    [DllImport("user32.dll")]
+    public static extern nint CallNextHookEx(nint hhk, int nCode, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    public static extern nint GetDC(nint hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern int ReleaseDC(nint hWnd, nint hDC);
+
+    // GDI32
+    [DllImport("gdi32.dll")]
+    public static extern nint CreateCompatibleDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DeleteDC(nint hdc);
+
+    [DllImport("gdi32.dll")]
+    public static extern nint SelectObject(nint hdc, nint h);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DeleteObject(nint ho);
+
+    [DllImport("gdi32.dll")]
+    public static extern nint CreateDIBSection(nint hdc, ref BITMAPINFO pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
+
+    // Shell32 & Ole32
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    public static extern uint DragQueryFileW(nint hDrop, uint iFile, [Out] char[]? lpszFile, uint cch);
+
+    [DllImport("ole32.dll")]
+    public static extern int OleInitialize(nint pvReserved);
+
+    [DllImport("ole32.dll")]
+    public static extern void OleUninitialize();
+
+    [DllImport("ole32.dll")]
+    public static extern int RegisterDragDrop(nint hwnd, IDropTarget pDropTarget);
+
+    [DllImport("ole32.dll")]
+    public static extern int RevokeDragDrop(nint hwnd);
+
+    [DllImport("ole32.dll")]
+    public static extern void ReleaseStgMedium(ref STGMEDIUM pmedium);
+
+    // GDI+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdiplusStartup(out nint token, ref GdiplusStartupInput input, nint output);
+
+    [DllImport("gdiplus.dll")]
+    public static extern void GdiplusShutdown(nint token);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipCreateFromHDC(nint hdc, out nint graphics);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDeleteGraphics(nint graphics);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipSetSmoothingMode(nint graphics, int smoothingMode);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipSetTextRenderingHint(nint graphics, int mode);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipGraphicsClear(nint graphics, uint color);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipCreatePath(int brushmode, out nint path);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDeletePath(nint path);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipAddPathArc(nint path, float x, float y, float width, float height, float startAngle, float sweepAngle);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipClosePathFigure(nint path);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipCreateSolidFill(uint color, out nint brush);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDeleteBrush(nint brush);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipFillPath(nint graphics, nint brush, nint path);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipFillEllipse(nint graphics, nint brush, float x, float y, float width, float height);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipCreatePen1(uint color, float width, int unit, out nint pen);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDeletePen(nint pen);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDrawPath(nint graphics, nint pen, nint path);
+
+    [DllImport("gdiplus.dll", CharSet = CharSet.Unicode)]
+    public static extern int GdipCreateFontFamilyFromName(string name, nint fontCollection, out nint fontFamily);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDeleteFontFamily(nint fontFamily);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipCreateFont(nint fontFamily, float emSize, int style, int unit, out nint font);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDeleteFont(nint font);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipCreateStringFormat(int formatAttributes, int language, out nint format);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDeleteStringFormat(nint format);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipSetStringFormatAlign(nint format, int align);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipSetStringFormatLineAlign(nint format, int align);
+
+    [DllImport("gdiplus.dll", CharSet = CharSet.Unicode)]
+    public static extern int GdipDrawString(nint graphics, string text, int length, nint font, ref RectF layoutRect, nint stringFormat, nint brush);
+
+    public static IReadOnlyList<WorkAreaRect> GetMonitorWorkAreas()
+    {
+        var list = new List<WorkAreaRect>();
+        EnumDisplayMonitors(nint.Zero, nint.Zero, (nint hMon, nint _, ref RECT _, nint _) =>
+        {
+            var mi = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+            if (GetMonitorInfoW(hMon, ref mi))
+                list.Add(new WorkAreaRect(mi.rcWork.Left, mi.rcWork.Top, mi.rcWork.Right, mi.rcWork.Bottom));
+            return true;
+        }, nint.Zero);
+
+        return list.Count > 0 ? list : [new WorkAreaRect(0, 0, 1920, 1040)];
+    }
+
+    public static void TrimWorkingSet()
+    {
+        try
+        {
+            SetProcessWorkingSetSize(GetCurrentProcess(), new nint(-1), new nint(-1));
+        }
+        catch { }
+    }
+
+    public static void SetClipboardUnicodeText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return;
+
+        if (!OpenClipboard(nint.Zero))
+            return;
+        try
+        {
+            EmptyClipboard();
+            var bytes = System.Text.Encoding.Unicode.GetBytes(text + "\0");
+            nint hMem = GlobalAlloc(GMEM_MOVEABLE, (nuint)bytes.Length);
+            if (hMem == nint.Zero)
+                return;
+
+            nint ptr = GlobalLock(hMem);
+            if (ptr != nint.Zero)
+            {
+                Marshal.Copy(bytes, 0, ptr, bytes.Length);
+                GlobalUnlock(hMem);
+                SetClipboardData(CF_UNICODETEXT, hMem);
+            }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    public static string? TryGetClipboardText()
+    {
+        if (!IsClipboardFormatAvailable(CF_UNICODETEXT) || !OpenClipboard(nint.Zero))
+            return null;
+        try
+        {
+            nint handle = GetClipboardData(CF_UNICODETEXT);
+            if (handle == nint.Zero) return null;
+            nint ptr = GlobalLock(handle);
+            if (ptr == nint.Zero) return null;
+            try { return Marshal.PtrToStringUni(ptr); }
+            finally { GlobalUnlock(handle); }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    public static List<string> TryGetClipboardFiles()
+    {
+        var files = new List<string>();
+        if (!IsClipboardFormatAvailable(CF_HDROP) || !OpenClipboard(nint.Zero))
+            return files;
+        try
+        {
+            nint hDrop = GetClipboardData(CF_HDROP);
+            if (hDrop != nint.Zero)
+                ReadHDropFiles(hDrop, files);
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+        return files;
+    }
+
+    public static void ReadHDropFiles(nint hDrop, List<string> dest)
+    {
+        if (hDrop == nint.Zero) return;
+        uint count = DragQueryFileW(hDrop, uint.MaxValue, null, 0);
+        for (uint i = 0; i < count; i++)
+        {
+            uint len = DragQueryFileW(hDrop, i, null, 0);
+            if (len == 0) continue;
+            var buf = new char[len + 1];
+            DragQueryFileW(hDrop, i, buf, (uint)buf.Length);
+            var path = new string(buf, 0, (int)len);
+            if (!string.IsNullOrWhiteSpace(path))
+                dest.Add(path);
+        }
+    }
+
+    public static byte[]? TryGetClipboardDibAsBmp()
+    {
+        if (!IsClipboardFormatAvailable(CF_DIB) || !OpenClipboard(nint.Zero))
+            return null;
+        try
+        {
+            nint handle = GetClipboardData(CF_DIB);
+            if (handle == nint.Zero) return null;
+            nint ptr = GlobalLock(handle);
+            if (ptr == nint.Zero) return null;
+            try
+            {
+                int sz = checked((int)GlobalSize(handle));
+                if (sz <= 40) return null;
+                var rawDib = new byte[sz];
+                Marshal.Copy(ptr, rawDib, 0, sz);
+                return WrapDibAsBmp(rawDib);
+            }
+            finally { GlobalUnlock(handle); }
+        }
+        finally
+        {
+            CloseClipboard();
+        }
+    }
+
+    public static byte[] WrapDibAsBmp(byte[] dib)
+    {
+        uint headerSize = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(dib.AsSpan(0, 4));
+        ushort bpp = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(dib.AsSpan(14, 2));
+        uint colors = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(dib.AsSpan(32, 4));
+        if (colors == 0 && bpp <= 8) colors = 1u << bpp;
+        uint paletteBytes = colors * 4u;
+        uint pixelOffset = 14u + headerSize + paletteBytes;
+        uint totalSize = 14u + (uint)dib.Length;
+
+        var bmp = new byte[totalSize];
+        bmp[0] = (byte)'B';
+        bmp[1] = (byte)'M';
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(2, 4), totalSize);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10, 4), pixelOffset);
+        Buffer.BlockCopy(dib, 0, bmp, 14, dib.Length);
+        return bmp;
+    }
+
+    public static nint CreateRoundedPath(float x, float y, float w, float h, float r)
+    {
+        GdipCreatePath(0, out nint path);
+        float d = r * 2f;
+        GdipAddPathArc(path, x, y, d, d, 180, 90);
+        GdipAddPathArc(path, x + w - d, y, d, d, 270, 90);
+        GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0, 90);
+        GdipAddPathArc(path, x, y + h - d, d, d, 90, 90);
+        GdipClosePathFigure(path);
+        return path;
+    }
+}
