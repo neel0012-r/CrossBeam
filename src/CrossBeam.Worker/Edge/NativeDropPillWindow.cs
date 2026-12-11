@@ -6,14 +6,13 @@ using CrossBeam.Worker.Native;
 
 namespace CrossBeam.Worker.Edge;
 
-/// <summary>Minimal Win11 Acrylic glass drop pill &amp; slim edge bar visible ONLY while dragging a real item.</summary>
+/// <summary>Minimal Win11 Mica-tinted glass drop pill &amp; slim edge bar with WS_EX_LAYERED|WS_EX_TRANSPARENT pass-through.</summary>
 internal sealed class NativeDropPillWindow : IDisposable
 {
-    private const string PillClassName = "CrossBeamAcrylicDropPillWindow";
+    private const string PillClassName = "CrossBeamDropPillWindow";
     private const string ToastClassName = "CrossBeamCornerToastWindow";
     private const nint ToastTimerId = 101;
     private const nint AnimTimerId = 102;
-    private const uint SRCCOPY = 0x00CC0020;
 
     private enum PillStage
     {
@@ -30,7 +29,6 @@ internal sealed class NativeDropPillWindow : IDisposable
     private readonly nint _toastHwnd;
     private readonly nint _fontFamily;
     private readonly nint _gpLogoBitmap;
-    private readonly bool _hasNativeAcrylic;
 
     private WorkAreaRect _currentPillRect;
     private WorkAreaRect _animFromRect;
@@ -38,6 +36,7 @@ internal sealed class NativeDropPillWindow : IDisposable
     private long _animStartTimestamp;
     private double _animDurationMs = 180;
     private float _currentProgress = 1.0f;
+    private byte _windowAlpha = 255;
     private PillStage _stage = PillStage.Hidden;
     private string _currentHint = "Files";
     private EdgeSide _currentSide = EdgeSide.Right;
@@ -59,13 +58,11 @@ internal sealed class NativeDropPillWindow : IDisposable
         _gpLogoBitmap = TryLoadLogoBitmap();
 
         nint hInst = Win32Interop.GetModuleHandleW(null);
-        // Non-WS_EX_LAYERED popup so Windows 11 DWM Acrylic + rounded corners + drop shadow composite natively.
+        // CRITICAL: WS_EX_LAYERED | WS_EX_TRANSPARENT guarantees 100% OS hit-test / OLE drag pass-through to OleDropTargetWindow!
         _pillHwnd = Win32Interop.CreateWindowExW(
-            Win32Interop.WS_EX_TOPMOST | Win32Interop.WS_EX_TOOLWINDOW | Win32Interop.WS_EX_NOACTIVATE | Win32Interop.WS_EX_TRANSPARENT,
-            PillClassName, "CrossBeam", Win32Interop.WS_POPUP,
+            Win32Interop.WS_EX_TOPMOST | Win32Interop.WS_EX_TOOLWINDOW | Win32Interop.WS_EX_LAYERED | Win32Interop.WS_EX_NOACTIVATE | Win32Interop.WS_EX_TRANSPARENT,
+            PillClassName, "CrossBeamPill", Win32Interop.WS_POPUP,
             0, 0, 176, 128, nint.Zero, nint.Zero, hInst, nint.Zero);
-
-        _hasNativeAcrylic = TryEnableWin11Acrylic(_pillHwnd);
 
         _toastHwnd = Win32Interop.CreateWindowExW(
             Win32Interop.WS_EX_TOPMOST | Win32Interop.WS_EX_TOOLWINDOW | Win32Interop.WS_EX_LAYERED | Win32Interop.WS_EX_NOACTIVATE | Win32Interop.WS_EX_TRANSPARENT,
@@ -79,7 +76,7 @@ internal sealed class NativeDropPillWindow : IDisposable
 
     public WorkAreaRect ComputeTargetPillRect(WorkAreaRect anchorRect, WorkAreaRect monitorRect, EdgeSide side, DeliveryMode mode, IReadOnlyList<BondedDevice> devices)
     {
-        int w = side == EdgeSide.Top ? 248 : 176;
+        int w = side == EdgeSide.Top ? 248 : 178;
         int h = side == EdgeSide.Top
             ? (mode == DeliveryMode.AskEveryTime && devices.Count > 1 ? 106 : 90)
             : (mode == DeliveryMode.AskEveryTime && devices.Count > 1 ? 56 + devices.Count * 40 : 126);
@@ -103,7 +100,7 @@ internal sealed class NativeDropPillWindow : IDisposable
             ? _currentPillRect
             : ComputeCollapsedSliver(target, side);
 
-        StartAnimation(from, target, durationMs: 145);
+        StartAnimation(from, target, durationMs: 140);
         Win32Interop.ShowWindow(_pillHwnd, Win32Interop.SW_SHOWNOACTIVATE);
     }
 
@@ -123,7 +120,7 @@ internal sealed class NativeDropPillWindow : IDisposable
         _stage = PillStage.Expanded;
 
         var target = ComputeTargetPillRect(anchorRect, monitorRect, side, mode, devices);
-        StartAnimation(fromRect, target, durationMs: 215);
+        StartAnimation(fromRect, target, durationMs: 210);
         Win32Interop.ShowWindow(_pillHwnd, Win32Interop.SW_SHOWNOACTIVATE);
     }
 
@@ -149,7 +146,7 @@ internal sealed class NativeDropPillWindow : IDisposable
         if (nextSlot != _hoveredSlot)
         {
             _hoveredSlot = nextSlot;
-            RedrawPillNow();
+            RenderFrame();
         }
     }
 
@@ -205,7 +202,7 @@ internal sealed class NativeDropPillWindow : IDisposable
         int x = primary.Right - w - 16;
         int y = primary.Bottom - h - 16;
 
-        RenderLayeredToast(_toastHwnd, x, y, w, h, g =>
+        RenderLayeredGlass(_toastHwnd, x, y, w, h, 255, 12f, 0x38FFFFFFu, g =>
         {
             if (_gpLogoBitmap != nint.Zero)
                 Win32Interop.GdipDrawImageRectI(g, _gpLogoBitmap, 14, 19, 22, 22);
@@ -234,39 +231,22 @@ internal sealed class NativeDropPillWindow : IDisposable
         _currentPillRect = fromRect;
         _currentProgress = 0.0f;
 
-        ApplyWindowGeometryAndRepaint();
+        RenderFrame();
         Win32Interop.KillTimer(_pillHwnd, AnimTimerId);
         Win32Interop.SetTimer(_pillHwnd, AnimTimerId, 10, nint.Zero);
-    }
-
-    private void ApplyWindowGeometryAndRepaint()
-    {
-        int w = Math.Max(6, _currentPillRect.Width);
-        int h = Math.Max(6, _currentPillRect.Height);
-        Win32Interop.SetWindowPos(
-            _pillHwnd, Win32Interop.HWND_TOPMOST,
-            _currentPillRect.Left, _currentPillRect.Top, w, h,
-            Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_NOCOPYBITS);
-        RedrawPillNow();
-    }
-
-    private void RedrawPillNow()
-    {
-        Win32Interop.InvalidateRect(_pillHwnd, nint.Zero, bErase: false);
-        Win32Interop.UpdateWindow(_pillHwnd);
     }
 
     private static WorkAreaRect ComputeHandleRect(WorkAreaRect monitor, WorkAreaRect anchorRect, EdgeSide side)
     {
         if (side == EdgeSide.Top)
         {
-            int w = 96, h = 12;
+            int w = 96, h = 14;
             int centerX = (anchorRect.Left + anchorRect.Right) / 2;
             int left = Math.Clamp(centerX - w / 2, monitor.Left + 10, Math.Max(monitor.Left + 10, monitor.Right - w - 10));
             return new WorkAreaRect(left, monitor.Top + 6, left + w, monitor.Top + 6 + h);
         }
 
-        int hw = 12, hh = 96;
+        int hw = 14, hh = 96;
         int centerY = (anchorRect.Top + anchorRect.Bottom) / 2;
         int top = Math.Clamp(centerY - hh / 2, monitor.Top + 10, Math.Max(monitor.Top + 10, monitor.Bottom - hh - 10));
         int leftEdge = side == EdgeSide.Left ? monitor.Left + 6 : monitor.Right - hw - 6;
@@ -281,61 +261,36 @@ internal sealed class NativeDropPillWindow : IDisposable
             _ => new WorkAreaRect(rect.Right - 6, rect.Top + rect.Height / 4, rect.Right, rect.Bottom - rect.Height / 4)
         };
 
-    private void PaintPillToHdc(nint hdcDest, int w, int h)
+    private void RenderFrame()
     {
-        nint screenDc = Win32Interop.GetDC(nint.Zero);
-        nint memDc = Win32Interop.CreateCompatibleDC(screenDc);
-        var bmi = new Win32Interop.BITMAPINFO
+        int w = Math.Max(6, _currentPillRect.Width);
+        int h = Math.Max(6, _currentPillRect.Height);
+
+        if (_stage == PillStage.EdgeHandle)
+            _windowAlpha = (byte)Math.Round(100 + 155 * Math.Clamp(_currentProgress * 1.4f, 0f, 1f));
+        else if (_stage == PillStage.Collapsing)
+            _windowAlpha = (byte)Math.Round(255 * (1f - _currentProgress));
+        else
+            _windowAlpha = 255;
+
+        float radius = _stage == PillStage.Expanded && w >= 90 && h >= 54 ? 14f : Math.Min(7f, Math.Min(w, h) * 0.48f);
+        uint rimColor = _stage == PillStage.Expanded ? 0x4538BDF8u : 0x5538BDF8u;
+
+        RenderLayeredGlass(_pillHwnd, _currentPillRect.Left, _currentPillRect.Top, w, h, _windowAlpha, radius, rimColor, g =>
         {
-            bmiHeader = new Win32Interop.BITMAPINFOHEADER
+            if (_stage == PillStage.EdgeHandle || _stage == PillStage.Collapsing)
             {
-                biSize = (uint)Marshal.SizeOf<Win32Interop.BITMAPINFOHEADER>(),
-                biWidth = w,
-                biHeight = -h,
-                biPlanes = 1,
-                biBitCount = 32
+                DrawSlimIndicator(g, w, h, 1.0f);
             }
-        };
-
-        nint dib = Win32Interop.CreateDIBSection(memDc, ref bmi, 0, out _, nint.Zero, 0);
-        nint old = Win32Interop.SelectObject(memDc, dib);
-
-        Win32Interop.GdipCreateFromHDC(memDc, out nint g);
-        Win32Interop.GdipSetSmoothingMode(g, 4);
-        Win32Interop.GdipSetTextRenderingHint(g, 4);
-
-        // Rich dark frosted tint (~82%) over native Win11 Acrylic blur so white & cyan text stay crystal clear over any app.
-        uint tint = _hasNativeAcrylic ? 0xD0151A24u : 0xF4141821u;
-        Win32Interop.GdipGraphicsClear(g, tint);
-
-        // Subtle luminous edge hairline matching Win11 transient Acrylic flyouts
-        Win32Interop.GdipCreatePen1(0x36FFFFFFu, 1f, 2, out nint rimPen);
-        nint rimPath = Win32Interop.CreateRoundedPath(0.5f, 0.5f, Math.Max(2f, w - 1f), Math.Max(2f, h - 1f), 7f);
-        Win32Interop.GdipDrawPath(g, rimPen, rimPath);
-        Win32Interop.GdipDeletePath(rimPath);
-        Win32Interop.GdipDeletePen(rimPen);
-
-        if (_stage == PillStage.EdgeHandle || _stage == PillStage.Collapsing)
-        {
-            float alpha = _stage == PillStage.Collapsing ? (1f - _currentProgress) : Math.Clamp(_currentProgress * 1.4f, 0.35f, 1f);
-            DrawSlimIndicator(g, w, h, alpha);
-        }
-        else if (_stage == PillStage.Expanded)
-        {
-            float contentAlpha = Math.Clamp((_currentProgress - 0.15f) / 0.65f, 0f, 1f);
-            if (contentAlpha <= 0.04f || w < 105 || h < 54)
-                DrawSlimIndicator(g, w, h, 1f - _currentProgress);
-            else
-                DrawExpandedContent(g, w, h, contentAlpha);
-        }
-
-        Win32Interop.GdipDeleteGraphics(g);
-        Win32Interop.BitBlt(hdcDest, 0, 0, w, h, memDc, 0, 0, SRCCOPY);
-
-        Win32Interop.SelectObject(memDc, old);
-        Win32Interop.DeleteObject(dib);
-        Win32Interop.DeleteDC(memDc);
-        Win32Interop.ReleaseDC(nint.Zero, screenDc);
+            else if (_stage == PillStage.Expanded)
+            {
+                float contentAlpha = Math.Clamp((_currentProgress - 0.16f) / 0.65f, 0f, 1f);
+                if (contentAlpha <= 0.04f || w < 105 || h < 54)
+                    DrawSlimIndicator(g, w, h, 1f - _currentProgress);
+                else
+                    DrawExpandedContent(g, w, h, contentAlpha);
+            }
+        });
     }
 
     private void DrawSlimIndicator(nint g, int w, int h, float alpha)
@@ -354,7 +309,6 @@ internal sealed class NativeDropPillWindow : IDisposable
     {
         _slotRects.Clear();
 
-        // Compact single header: CB logo + CrossBeam
         if (_gpLogoBitmap != nint.Zero)
             Win32Interop.GdipDrawImageRectI(g, _gpLogoBitmap, 14, 12, 18, 18);
 
@@ -407,10 +361,10 @@ internal sealed class NativeDropPillWindow : IDisposable
 
     private void DrawActionTile(nint g, int x, int y, int w, int h, string primary, string? tag, bool highlighted, float alpha, bool amber)
     {
-        uint fill = amber ? 0x26F59E0Bu : (highlighted ? 0x380EA5E9u : 0x18FFFFFFu);
-        uint border = amber ? 0x80F59E0Bu : (highlighted ? 0xB838BDF8u : 0x28FFFFFFu);
+        uint fill = amber ? 0x26F59E0Bu : (highlighted ? 0x330EA5E9u : 0x1AFFFFFFu);
+        uint border = amber ? 0x80F59E0Bu : (highlighted ? 0xBA38BDF8u : 0x2AFFFFFFu);
 
-        nint path = Win32Interop.CreateRoundedPath(x, y, w, h, 8f);
+        nint path = Win32Interop.CreateRoundedPath(x, y, w, h, 9f);
         Win32Interop.GdipCreateSolidFill(MultiplyAlpha(fill, alpha), out nint brush);
         Win32Interop.GdipCreatePen1(MultiplyAlpha(border, alpha), 1.1f, 2, out nint pen);
         Win32Interop.GdipFillPath(g, brush, path);
@@ -457,28 +411,6 @@ internal sealed class NativeDropPillWindow : IDisposable
         return (scaled << 24) | (argb & 0x00FFFFFF);
     }
 
-    private static bool TryEnableWin11Acrylic(nint hwnd)
-    {
-        try
-        {
-            int dark = 1;
-            Win32Interop.DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
-
-            int round = 2; // DWMWCP_ROUND
-            Win32Interop.DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int));
-
-            var m = new Win32Interop.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-            Win32Interop.DwmExtendFrameIntoClientArea(hwnd, ref m);
-
-            int acrylic = 3; // DWMSBT_TRANSIENTWINDOW
-            return Win32Interop.DwmSetWindowAttribute(hwnd, 38, ref acrylic, sizeof(int)) == 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
     private static nint TryLoadLogoBitmap()
     {
         try
@@ -501,7 +433,7 @@ internal sealed class NativeDropPillWindow : IDisposable
         return nint.Zero;
     }
 
-    private static void RenderLayeredToast(nint hwnd, int dstX, int dstY, int w, int h, Action<nint> drawAction)
+    private static void RenderLayeredGlass(nint hwnd, int dstX, int dstY, int w, int h, byte windowAlpha, float radius, uint rimArgb, Action<nint> drawAction)
     {
         nint screenDc = Win32Interop.GetDC(nint.Zero);
         nint memDc = Win32Interop.CreateCompatibleDC(screenDc);
@@ -525,9 +457,10 @@ internal sealed class NativeDropPillWindow : IDisposable
         Win32Interop.GdipSetTextRenderingHint(g, 4);
         Win32Interop.GdipGraphicsClear(g, 0x00000000);
 
-        nint bgPath = Win32Interop.CreateRoundedPath(1f, 1f, w - 2f, h - 2f, 12f);
-        Win32Interop.GdipCreateSolidFill(0xF0151A24, out nint bgBrush);
-        Win32Interop.GdipCreatePen1(0x36FFFFFF, 1.1f, 2, out nint borderPen);
+        float r = Math.Max(2f, Math.Min(radius, Math.Min(w - 2f, h - 2f) * 0.48f));
+        nint bgPath = Win32Interop.CreateRoundedPath(1f, 1f, Math.Max(2f, w - 2f), Math.Max(2f, h - 2f), r);
+        Win32Interop.GdipCreateSolidFill(0xEB151A24, out nint bgBrush);
+        Win32Interop.GdipCreatePen1(rimArgb, 1.15f, 2, out nint borderPen);
         Win32Interop.GdipFillPath(g, bgBrush, bgPath);
         Win32Interop.GdipDrawPath(g, borderPen, bgPath);
         Win32Interop.GdipDeletePen(borderPen);
@@ -543,7 +476,7 @@ internal sealed class NativeDropPillWindow : IDisposable
         var blend = new Win32Interop.BLENDFUNCTION
         {
             BlendOp = Win32Interop.AC_SRC_OVER,
-            SourceConstantAlpha = 255,
+            SourceConstantAlpha = windowAlpha,
             AlphaFormat = Win32Interop.AC_SRC_ALPHA
         };
         Win32Interop.UpdateLayeredWindow(hwnd, screenDc, ref ptDst, ref size, memDc, ref ptZero, 0, ref blend, Win32Interop.ULW_ALPHA);
@@ -581,19 +514,6 @@ internal sealed class NativeDropPillWindow : IDisposable
 
     private nint PillWndProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
-        if (msg == Win32Interop.WM_ERASEBKGND)
-            return new nint(1);
-
-        if (msg == Win32Interop.WM_PAINT)
-        {
-            Win32Interop.BeginPaint(hWnd, out var ps);
-            int w = Math.Max(6, _currentPillRect.Width);
-            int h = Math.Max(6, _currentPillRect.Height);
-            PaintPillToHdc(ps.hdc, w, h);
-            Win32Interop.EndPaint(hWnd, ref ps);
-            return nint.Zero;
-        }
-
         if (msg == Win32Interop.WM_TIMER && wParam == AnimTimerId)
         {
             double elapsedMs = (Stopwatch.GetTimestamp() - _animStartTimestamp) * 1000.0 / Stopwatch.Frequency;
@@ -607,7 +527,7 @@ internal sealed class NativeDropPillWindow : IDisposable
             int b = (int)Math.Round(_animFromRect.Bottom + (_animToRect.Bottom - _animFromRect.Bottom) * ease);
             _currentPillRect = new WorkAreaRect(l, top, Math.Max(l + 6, r), Math.Max(top + 6, b));
 
-            ApplyWindowGeometryAndRepaint();
+            RenderFrame();
 
             if (t >= 1f)
             {
@@ -622,7 +542,7 @@ internal sealed class NativeDropPillWindow : IDisposable
                 }
                 else
                 {
-                    ApplyWindowGeometryAndRepaint();
+                    RenderFrame();
                 }
             }
             return nint.Zero;
