@@ -13,8 +13,11 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
@@ -28,12 +31,15 @@ namespace CrossBeam.Installer
     public sealed class SetupApp
     {
         private const string DefaultRepo = "neel0012-r/CrossBeam";
-        private const string ZipAssetName = "CrossBeam-win-x64.zip";
+        private const string FullZipName = "CrossBeam-win-x64.zip";
+        private const string PatchZipName = "CrossBeam-app.zip";
+        private const string RuntimeStamp = "net10.0-wasdk2.3.1";
 
         [STAThread]
         public static int Main(string[] args)
         {
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11;
+            ServicePointManager.DefaultConnectionLimit = 8;
 
             bool autoUpdate = false;
             bool uninstall = false;
@@ -78,7 +84,7 @@ namespace CrossBeam.Installer
         private static void RunUninstall()
         {
             MessageBoxResult confirm = MessageBox.Show(
-                "Are you sure you want to uninstall CrossBeam from this computer?\nYour transferred files in the Downloads folder will not be deleted.",
+                "Remove CrossBeam from this computer?\nYour files in the Downloads folder will not be touched.",
                 "Uninstall CrossBeam",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Question);
@@ -88,10 +94,7 @@ namespace CrossBeam.Installer
 
             StopRunningProcesses();
 
-            try
-            {
-                RunHiddenProcess("schtasks.exe", "/Delete /TN \"\\CrossBeam\\CrossBeamWorker\" /F");
-            }
+            try { RunHiddenProcess("schtasks.exe", "/Delete /TN \"\\CrossBeam\\CrossBeamWorker\" /F"); }
             catch { }
 
             string installDir = GetDefaultInstallDir();
@@ -149,7 +152,7 @@ namespace CrossBeam.Installer
             }
             catch { }
 
-            MessageBox.Show("CrossBeam has been removed from your computer.", "CrossBeam Uninstall", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("CrossBeam has been uninstalled.", "CrossBeam", MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         public static string GetDefaultInstallDir()
@@ -172,7 +175,7 @@ namespace CrossBeam.Installer
                         try
                         {
                             p.Kill();
-                            p.WaitForExit(3000);
+                            p.WaitForExit(2500);
                         }
                         catch { }
                     }
@@ -189,15 +192,17 @@ namespace CrossBeam.Installer
             psi.WindowStyle = ProcessWindowStyle.Hidden;
             using (Process p = Process.Start(psi))
             {
-                if (p != null) p.WaitForExit(8000);
+                if (p != null) p.WaitForExit(6000);
             }
         }
 
         internal sealed class ReleaseAssetInfo
         {
             public string VersionTag;
-            public string ZipUrl;
-            public string Sha256Url;
+            public string FullZipUrl;
+            public string FullShaUrl;
+            public string PatchZipUrl;
+            public string PatchShaUrl;
         }
 
         private sealed class SetupWindow : Window
@@ -207,24 +212,24 @@ namespace CrossBeam.Installer
             private readonly bool _autoUpdate;
 
             private BitmapSource _appIconSource;
-            private TextBlock _headerTitle;
-            private TextBlock _headerSubtitle;
+            private Border _rootCard;
+            private TextBlock _versionPill;
 
             private StackPanel _optionsPage;
             private StackPanel _progressPage;
             private StackPanel _finishPage;
 
             private TextBox _pathBox;
-            private Button _browseBtn;
             private CheckBox _chkStartup;
-            private CheckBox _chkDesktop;
-            private CheckBox _chkStartMenu;
+            private CheckBox _chkShortcuts;
             private CheckBox _chkLaunchAfter;
 
             private TextBlock _statusText;
-            private ProgressBar _progressBar;
-            private TextBlock _progressDetail;
-            private TextBlock _errorBanner;
+            private TextBlock _pctText;
+            private TextBlock _detailText;
+            private Border _barTrack;
+            private Border _barFill;
+            private TextBlock _errorText;
 
             private Button _primaryBtn;
             private Button _cancelBtn;
@@ -232,6 +237,7 @@ namespace CrossBeam.Installer
             private bool _busy;
             private bool _finished;
             private string _installedDir;
+            private long _lastUiTick;
 
             public SetupWindow(string repo, string localZip, bool autoUpdate)
             {
@@ -241,12 +247,13 @@ namespace CrossBeam.Installer
                 _installedDir = GetDefaultInstallDir();
 
                 Title = "CrossBeam Setup";
-                Width = 520;
-                Height = 400;
+                Width = 428;
+                SizeToContent = SizeToContent.Height;
                 WindowStartupLocation = WindowStartupLocation.CenterScreen;
-                WindowStyle = WindowStyle.SingleBorderWindow;
-                ResizeMode = ResizeMode.CanMinimize;
-                Background = HexBrush("#FFF3F4F6");
+                WindowStyle = WindowStyle.None;
+                ResizeMode = ResizeMode.NoResize;
+                AllowsTransparency = true;
+                Background = Brushes.Transparent;
 
                 try
                 {
@@ -261,284 +268,397 @@ namespace CrossBeam.Installer
                 }
                 catch { }
 
-                BuildOfficialWizardUi();
+                BuildSlimDarkUi();
                 Loaded += OnLoaded;
             }
 
-            private static Brush HexBrush(string hex)
+            private static Brush Hex(string hex)
             {
                 return (SolidColorBrush)(new BrushConverter().ConvertFrom(hex));
             }
 
-            private void BuildOfficialWizardUi()
+            private static Style CreatePillButtonStyle(string bg, string hoverBg, string fg, string borderHex, double radius)
             {
-                Grid root = new Grid();
-                root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-                root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Style st = new Style(typeof(Button));
+                ControlTemplate tpl = new ControlTemplate(typeof(Button));
 
-                // 1. Official Top White Header Banner
-                Border headerBorder = new Border();
-                headerBorder.Background = Brushes.White;
-                headerBorder.BorderBrush = HexBrush("#FFE2E8F0");
-                headerBorder.BorderThickness = new Thickness(0, 0, 0, 1);
-                headerBorder.Padding = new Thickness(22, 16, 22, 16);
+                FrameworkElementFactory border = new FrameworkElementFactory(typeof(Border));
+                border.Name = "bd";
+                border.SetValue(Border.BackgroundProperty, Hex(bg));
+                border.SetValue(Border.BorderBrushProperty, Hex(borderHex));
+                border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
+                border.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
+                border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
 
-                Grid headerGrid = new Grid();
-                headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+                cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+                cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+                border.AppendChild(cp);
 
-                StackPanel headerText = new StackPanel();
-                headerText.VerticalAlignment = VerticalAlignment.Center;
+                tpl.VisualTree = border;
 
-                _headerTitle = new TextBlock();
-                _headerTitle.Text = _autoUpdate ? "Updating CrossBeam" : "Install CrossBeam";
-                _headerTitle.FontSize = 17;
-                _headerTitle.FontWeight = FontWeights.SemiBold;
-                _headerTitle.Foreground = HexBrush("#FF0F172A");
+                Trigger hover = new Trigger { Property = UIElement.IsMouseOverProperty, Value = true };
+                hover.Setters.Add(new Setter(Border.BackgroundProperty, Hex(hoverBg), "bd"));
+                tpl.Triggers.Add(hover);
 
-                _headerSubtitle = new TextBlock();
-                _headerSubtitle.Text = "Version 1.0.0 · Local Wi-Fi Screen-Edge Portal";
-                _headerSubtitle.FontSize = 12;
-                _headerSubtitle.Foreground = HexBrush("#FF475569");
-                _headerSubtitle.Margin = new Thickness(0, 3, 0, 0);
+                Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
+                disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "bd"));
+                tpl.Triggers.Add(disabled);
 
-                headerText.Children.Add(_headerTitle);
-                headerText.Children.Add(_headerSubtitle);
-                Grid.SetColumn(headerText, 0);
-                headerGrid.Children.Add(headerText);
+                st.Setters.Add(new Setter(Button.TemplateProperty, tpl));
+                st.Setters.Add(new Setter(Button.ForegroundProperty, Hex(fg)));
+                st.Setters.Add(new Setter(Button.CursorProperty, Cursors.Hand));
+                return st;
+            }
+
+            private static Style CreateMinimalCheckStyle()
+            {
+                Style st = new Style(typeof(CheckBox));
+                ControlTemplate tpl = new ControlTemplate(typeof(CheckBox));
+
+                FrameworkElementFactory sp = new FrameworkElementFactory(typeof(StackPanel));
+                sp.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+
+                FrameworkElementFactory box = new FrameworkElementFactory(typeof(Border));
+                box.Name = "box";
+                box.SetValue(Border.WidthProperty, 16.0);
+                box.SetValue(Border.HeightProperty, 16.0);
+                box.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
+                box.SetValue(Border.BackgroundProperty, Hex("#FF121A22"));
+                box.SetValue(Border.BorderBrushProperty, Hex("#FF2B3A4B"));
+                box.SetValue(Border.BorderThicknessProperty, new Thickness(1.2));
+                box.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+                FrameworkElementFactory mark = new FrameworkElementFactory(typeof(TextBlock));
+                mark.Name = "mark";
+                mark.SetValue(TextBlock.TextProperty, "\u2713");
+                mark.SetValue(TextBlock.FontSizeProperty, 10.5);
+                mark.SetValue(TextBlock.FontWeightProperty, FontWeights.Bold);
+                mark.SetValue(TextBlock.ForegroundProperty, Hex("#FF051B11"));
+                mark.SetValue(TextBlock.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+                mark.SetValue(TextBlock.VerticalAlignmentProperty, VerticalAlignment.Center);
+                mark.SetValue(UIElement.VisibilityProperty, Visibility.Collapsed);
+                box.AppendChild(mark);
+
+                FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+                cp.SetValue(ContentPresenter.MarginProperty, new Thickness(9, 0, 0, 0));
+                cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+                sp.AppendChild(box);
+                sp.AppendChild(cp);
+                tpl.VisualTree = sp;
+
+                Trigger chk = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
+                chk.Setters.Add(new Setter(Border.BackgroundProperty, Hex("#FF10B981"), "box"));
+                chk.Setters.Add(new Setter(Border.BorderBrushProperty, Hex("#FF34D399"), "box"));
+                chk.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "mark"));
+                tpl.Triggers.Add(chk);
+
+                st.Setters.Add(new Setter(CheckBox.TemplateProperty, tpl));
+                st.Setters.Add(new Setter(CheckBox.ForegroundProperty, Hex("#FFD1D5DB")));
+                st.Setters.Add(new Setter(CheckBox.FontSizeProperty, 12.0));
+                st.Setters.Add(new Setter(CheckBox.CursorProperty, Cursors.Hand));
+                return st;
+            }
+
+            private void BuildSlimDarkUi()
+            {
+                Border outerPad = new Border();
+                outerPad.Padding = new Thickness(12);
+
+                _rootCard = new Border();
+                _rootCard.CornerRadius = new CornerRadius(18);
+                _rootCard.Background = Hex("#FF0B0F14");
+                _rootCard.BorderBrush = Hex("#FF1E293B");
+                _rootCard.BorderThickness = new Thickness(1);
+                _rootCard.Padding = new Thickness(20, 16, 20, 18);
+
+                DropShadowEffect shadow = new DropShadowEffect();
+                shadow.Color = Colors.Black;
+                shadow.BlurRadius = 18;
+                shadow.ShadowDepth = 4;
+                shadow.Opacity = 0.55;
+                _rootCard.Effect = shadow;
+
+                _rootCard.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+                {
+                    if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+                };
+
+                StackPanel main = new StackPanel();
+
+                // 1. Minimal Slim Top Header
+                Grid topRow = new Grid();
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                topRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 if (_appIconSource != null)
                 {
-                    Image logoImg = new Image();
-                    logoImg.Source = _appIconSource;
-                    logoImg.Width = 44;
-                    logoImg.Height = 44;
-                    RenderOptions.SetBitmapScalingMode(logoImg, BitmapScalingMode.HighQuality);
-                    Grid.SetColumn(logoImg, 1);
-                    headerGrid.Children.Add(logoImg);
+                    Image icoImg = new Image();
+                    icoImg.Source = _appIconSource;
+                    icoImg.Width = 28;
+                    icoImg.Height = 28;
+                    RenderOptions.SetBitmapScalingMode(icoImg, BitmapScalingMode.HighQuality);
+                    Grid.SetColumn(icoImg, 0);
+                    topRow.Children.Add(icoImg);
                 }
 
-                headerBorder.Child = headerGrid;
-                Grid.SetRow(headerBorder, 0);
-                root.Children.Add(headerBorder);
+                StackPanel brandRow = new StackPanel();
+                brandRow.Orientation = Orientation.Horizontal;
+                brandRow.VerticalAlignment = VerticalAlignment.Center;
+                brandRow.Margin = new Thickness(10, 0, 0, 0);
 
-                // 2. Clean White/Light-Gray Main Body
-                Border bodyHost = new Border();
-                bodyHost.Background = HexBrush("#FFF8FAFC");
-                bodyHost.Padding = new Thickness(22, 18, 22, 16);
+                TextBlock titleTxt = new TextBlock();
+                titleTxt.Text = "CrossBeam";
+                titleTxt.FontSize = 15;
+                titleTxt.FontWeight = FontWeights.SemiBold;
+                titleTxt.Foreground = Hex("#FFF8FAFC");
+                titleTxt.VerticalAlignment = VerticalAlignment.Center;
+                brandRow.Children.Add(titleTxt);
 
+                Border pillWrap = new Border();
+                pillWrap.CornerRadius = new CornerRadius(9);
+                pillWrap.Background = Hex("#1F10B981");
+                pillWrap.BorderBrush = Hex("#4410B981");
+                pillWrap.BorderThickness = new Thickness(1);
+                pillWrap.Padding = new Thickness(7, 2, 7, 2);
+                pillWrap.Margin = new Thickness(8, 0, 0, 0);
+                pillWrap.VerticalAlignment = VerticalAlignment.Center;
+
+                _versionPill = new TextBlock();
+                _versionPill.Text = "v1.0.0";
+                _versionPill.FontSize = 10.5;
+                _versionPill.FontWeight = FontWeights.SemiBold;
+                _versionPill.Foreground = Hex("#FF34D399");
+                pillWrap.Child = _versionPill;
+                brandRow.Children.Add(pillWrap);
+
+                Grid.SetColumn(brandRow, 1);
+                topRow.Children.Add(brandRow);
+
+                StackPanel winBtns = new StackPanel();
+                winBtns.Orientation = Orientation.Horizontal;
+
+                Button minBtn = new Button();
+                minBtn.Content = "\u2014";
+                minBtn.Width = 26;
+                minBtn.Height = 26;
+                minBtn.FontSize = 10;
+                minBtn.Style = CreatePillButtonStyle("#12FFFFFF", "#24FFFFFF", "#94A3B8", "#00000000", 13);
+                minBtn.Margin = new Thickness(0, 0, 6, 0);
+                minBtn.Click += delegate { WindowState = WindowState.Minimized; };
+                winBtns.Children.Add(minBtn);
+
+                Button xBtn = new Button();
+                xBtn.Content = "\u2715";
+                xBtn.Width = 26;
+                xBtn.Height = 26;
+                xBtn.FontSize = 10;
+                xBtn.Style = CreatePillButtonStyle("#12FFFFFF", "#33EF4444", "#94A3B8", "#00000000", 13);
+                xBtn.Click += delegate { if (!_busy) Close(); };
+                winBtns.Children.Add(xBtn);
+
+                Grid.SetColumn(winBtns, 2);
+                topRow.Children.Add(winBtns);
+
+                main.Children.Add(topRow);
+
+                // 2. Body Views
                 Grid bodyGrid = new Grid();
+                bodyGrid.Margin = new Thickness(0, 16, 0, 16);
 
-                // --- PAGE 1: Options & Location ---
+                Style chkStyle = CreateMinimalCheckStyle();
+
+                // --- PAGE 1: Slim Options ---
                 _optionsPage = new StackPanel();
 
-                TextBlock intro = new TextBlock();
-                intro.Text = "Setup will download and install CrossBeam on your computer. Click Install to continue.";
-                intro.FontSize = 12.5;
-                intro.Foreground = HexBrush("#FF334155");
-                intro.TextWrapping = TextWrapping.Wrap;
-                intro.Margin = new Thickness(0, 0, 0, 14);
-                _optionsPage.Children.Add(intro);
+                Border pathCard = new Border();
+                pathCard.CornerRadius = new CornerRadius(12);
+                pathCard.Background = Hex("#FF111821");
+                pathCard.BorderBrush = Hex("#FF1E293B");
+                pathCard.BorderThickness = new Thickness(1);
+                pathCard.Padding = new Thickness(10, 8, 8, 8);
+                pathCard.Margin = new Thickness(0, 0, 0, 12);
 
-                Border groupBox = new Border();
-                groupBox.Background = Brushes.White;
-                groupBox.BorderBrush = HexBrush("#FFCBD5E1");
-                groupBox.BorderThickness = new Thickness(1);
-                groupBox.CornerRadius = new CornerRadius(4);
-                groupBox.Padding = new Thickness(14);
-
-                StackPanel groupStack = new StackPanel();
-
-                TextBlock destLbl = new TextBlock();
-                destLbl.Text = "Destination folder";
-                destLbl.FontSize = 12;
-                destLbl.FontWeight = FontWeights.SemiBold;
-                destLbl.Foreground = HexBrush("#FF1E293B");
-                destLbl.Margin = new Thickness(0, 0, 0, 6);
-                groupStack.Children.Add(destLbl);
-
-                Grid pathRow = new Grid();
-                pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                Grid pathGrid = new Grid();
+                pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 _pathBox = new TextBox();
                 _pathBox.Text = GetDefaultInstallDir();
-                _pathBox.Padding = new Thickness(8, 5, 8, 5);
-                _pathBox.FontSize = 12;
+                _pathBox.Background = Brushes.Transparent;
+                _pathBox.BorderThickness = new Thickness(0);
+                _pathBox.Foreground = Hex("#FFCBD5E1");
+                _pathBox.FontSize = 11.5;
                 _pathBox.VerticalContentAlignment = VerticalAlignment.Center;
-                _pathBox.BorderBrush = HexBrush("#FFCBD5E1");
                 Grid.SetColumn(_pathBox, 0);
-                pathRow.Children.Add(_pathBox);
+                pathGrid.Children.Add(_pathBox);
 
-                _browseBtn = new Button();
-                _browseBtn.Content = "Browse...";
-                _browseBtn.Padding = new Thickness(12, 5, 12, 5);
-                _browseBtn.Margin = new Thickness(8, 0, 0, 0);
-                _browseBtn.Background = HexBrush("#FFF1F5F9");
-                _browseBtn.BorderBrush = HexBrush("#FFCBD5E1");
-                _browseBtn.Foreground = HexBrush("#FF0F172A");
-                _browseBtn.Click += OnBrowseClick;
-                Grid.SetColumn(_browseBtn, 1);
-                pathRow.Children.Add(_browseBtn);
+                Button browseBtn = new Button();
+                browseBtn.Content = "Folder";
+                browseBtn.Padding = new Thickness(10, 4, 10, 4);
+                browseBtn.FontSize = 11;
+                browseBtn.Style = CreatePillButtonStyle("#FF1B2430", "#FF243040", "#FFCBD5E1", "#FF2A3646", 9);
+                browseBtn.Click += OnBrowseClick;
+                Grid.SetColumn(browseBtn, 1);
+                pathGrid.Children.Add(browseBtn);
 
-                groupStack.Children.Add(pathRow);
+                pathCard.Child = pathGrid;
+                _optionsPage.Children.Add(pathCard);
 
                 _chkStartup = new CheckBox();
-                _chkStartup.Content = "Launch CrossBeam automatically when Windows starts";
+                _chkStartup.Content = "Start with Windows";
                 _chkStartup.IsChecked = true;
-                _chkStartup.FontSize = 12;
-                _chkStartup.Foreground = HexBrush("#FF1E293B");
-                _chkStartup.Margin = new Thickness(0, 14, 0, 6);
-                groupStack.Children.Add(_chkStartup);
+                _chkStartup.Style = chkStyle;
+                _chkStartup.Margin = new Thickness(2, 0, 0, 8);
+                _optionsPage.Children.Add(_chkStartup);
 
-                _chkDesktop = new CheckBox();
-                _chkDesktop.Content = "Create a Desktop shortcut";
-                _chkDesktop.IsChecked = true;
-                _chkDesktop.FontSize = 12;
-                _chkDesktop.Foreground = HexBrush("#FF1E293B");
-                _chkDesktop.Margin = new Thickness(0, 0, 0, 6);
-                groupStack.Children.Add(_chkDesktop);
-
-                _chkStartMenu = new CheckBox();
-                _chkStartMenu.Content = "Create a Start Menu shortcut";
-                _chkStartMenu.IsChecked = true;
-                _chkStartMenu.FontSize = 12;
-                _chkStartMenu.Foreground = HexBrush("#FF1E293B");
-                groupStack.Children.Add(_chkStartMenu);
-
-                groupBox.Child = groupStack;
-                _optionsPage.Children.Add(groupBox);
-
-                TextBlock footerHint = new TextBlock();
-                footerHint.Text = "Downloads the latest verified release from github.com/" + _repo;
-                footerHint.FontSize = 11.5;
-                footerHint.Foreground = HexBrush("#FF64748B");
-                footerHint.Margin = new Thickness(0, 10, 0, 0);
-                _optionsPage.Children.Add(footerHint);
+                _chkShortcuts = new CheckBox();
+                _chkShortcuts.Content = "Desktop & Start Menu shortcuts";
+                _chkShortcuts.IsChecked = true;
+                _chkShortcuts.Style = chkStyle;
+                _chkShortcuts.Margin = new Thickness(2, 0, 0, 0);
+                _optionsPage.Children.Add(_chkShortcuts);
 
                 bodyGrid.Children.Add(_optionsPage);
 
-                // --- PAGE 2: Installing Progress ---
+                // --- PAGE 2: Slim Fluid Emerald Progress ---
                 _progressPage = new StackPanel();
                 _progressPage.Visibility = Visibility.Collapsed;
-                _progressPage.VerticalAlignment = VerticalAlignment.Center;
+
+                Grid statTop = new Grid();
+                statTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                statTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 _statusText = new TextBlock();
-                _statusText.Text = "Preparing installation...";
+                _statusText.Text = _autoUpdate ? "Checking delta update..." : "Preparing...";
                 _statusText.FontSize = 13;
                 _statusText.FontWeight = FontWeights.SemiBold;
-                _statusText.Foreground = HexBrush("#FF0F172A");
-                _statusText.TextWrapping = TextWrapping.Wrap;
-                _statusText.Margin = new Thickness(0, 0, 0, 10);
-                _progressPage.Children.Add(_statusText);
+                _statusText.Foreground = Hex("#FFF1F5F9");
+                Grid.SetColumn(_statusText, 0);
+                statTop.Children.Add(_statusText);
 
-                _progressBar = new ProgressBar();
-                _progressBar.Height = 18;
-                _progressBar.Minimum = 0;
-                _progressBar.Maximum = 100;
-                _progressBar.Value = 0;
-                _progressBar.Background = HexBrush("#FFE2E8F0");
-                _progressBar.Foreground = HexBrush("#FF0067C0");
-                _progressBar.BorderBrush = HexBrush("#FFCBD5E1");
-                _progressBar.BorderThickness = new Thickness(1);
-                _progressPage.Children.Add(_progressBar);
+                _pctText = new TextBlock();
+                _pctText.Text = "0%";
+                _pctText.FontSize = 12;
+                _pctText.FontWeight = FontWeights.SemiBold;
+                _pctText.Foreground = Hex("#FF34D399");
+                Grid.SetColumn(_pctText, 1);
+                statTop.Children.Add(_pctText);
 
-                _progressDetail = new TextBlock();
-                _progressDetail.Text = "Connecting to GitHub Releases...";
-                _progressDetail.FontSize = 11.5;
-                _progressDetail.Foreground = HexBrush("#FF475569");
-                _progressDetail.Margin = new Thickness(0, 8, 0, 0);
-                _progressPage.Children.Add(_progressDetail);
+                _progressPage.Children.Add(statTop);
 
-                _errorBanner = new TextBlock();
-                _errorBanner.Visibility = Visibility.Collapsed;
-                _errorBanner.FontSize = 12;
-                _errorBanner.Foreground = HexBrush("#FFB91C1C");
-                _errorBanner.TextWrapping = TextWrapping.Wrap;
-                _errorBanner.Margin = new Thickness(0, 14, 0, 0);
-                _progressPage.Children.Add(_errorBanner);
+                _barTrack = new Border();
+                _barTrack.Height = 8;
+                _barTrack.CornerRadius = new CornerRadius(4);
+                _barTrack.Background = Hex("#FF161E29");
+                _barTrack.Margin = new Thickness(0, 10, 0, 8);
+                _barTrack.ClipToBounds = true;
+
+                _barFill = new Border();
+                _barFill.Height = 8;
+                _barFill.Width = 0;
+                _barFill.HorizontalAlignment = HorizontalAlignment.Left;
+                _barFill.CornerRadius = new CornerRadius(4);
+                LinearGradientBrush emerald = new LinearGradientBrush(
+                    (Color)ColorConverter.ConvertFromString("#FF059669"),
+                    (Color)ColorConverter.ConvertFromString("#FF34D399"),
+                    0);
+                _barFill.Background = emerald;
+                _barTrack.Child = _barFill;
+                _progressPage.Children.Add(_barTrack);
+
+                _detailText = new TextBlock();
+                _detailText.Text = "Connecting to GitHub...";
+                _detailText.FontSize = 11;
+                _detailText.Foreground = Hex("#FF64748B");
+                _detailText.TextTrimming = TextTrimming.CharacterEllipsis;
+                _progressPage.Children.Add(_detailText);
+
+                _errorText = new TextBlock();
+                _errorText.Visibility = Visibility.Collapsed;
+                _errorText.FontSize = 11.5;
+                _errorText.Foreground = Hex("#FFF87171");
+                _errorText.TextWrapping = TextWrapping.Wrap;
+                _errorText.Margin = new Thickness(0, 10, 0, 0);
+                _progressPage.Children.Add(_errorText);
 
                 bodyGrid.Children.Add(_progressPage);
 
                 // --- PAGE 3: Finish ---
                 _finishPage = new StackPanel();
                 _finishPage.Visibility = Visibility.Collapsed;
-                _finishPage.VerticalAlignment = VerticalAlignment.Center;
+
+                StackPanel doneRow = new StackPanel();
+                doneRow.Orientation = Orientation.Horizontal;
+                doneRow.Margin = new Thickness(0, 0, 0, 10);
+
+                Border okBadge = new Border();
+                okBadge.Width = 22;
+                okBadge.Height = 22;
+                okBadge.CornerRadius = new CornerRadius(11);
+                okBadge.Background = Hex("#2410B981");
+                TextBlock okTick = new TextBlock();
+                okTick.Text = "\u2713";
+                okTick.FontSize = 12;
+                okTick.FontWeight = FontWeights.Bold;
+                okTick.Foreground = Hex("#FF34D399");
+                okTick.HorizontalAlignment = HorizontalAlignment.Center;
+                okTick.VerticalAlignment = VerticalAlignment.Center;
+                okBadge.Child = okTick;
+                doneRow.Children.Add(okBadge);
 
                 TextBlock doneTitle = new TextBlock();
-                doneTitle.Text = "Completing the CrossBeam Setup Wizard";
-                doneTitle.FontSize = 15;
+                doneTitle.Text = "CrossBeam installed cleanly";
+                doneTitle.FontSize = 14;
                 doneTitle.FontWeight = FontWeights.SemiBold;
-                doneTitle.Foreground = HexBrush("#FF0F172A");
-                doneTitle.Margin = new Thickness(0, 0, 0, 8);
-                _finishPage.Children.Add(doneTitle);
+                doneTitle.Foreground = Hex("#FFF8FAFC");
+                doneTitle.Margin = new Thickness(9, 0, 0, 0);
+                doneTitle.VerticalAlignment = VerticalAlignment.Center;
+                doneRow.Children.Add(doneTitle);
 
-                TextBlock doneDesc = new TextBlock();
-                doneDesc.Text = "CrossBeam has been installed on your computer. Click Finish to close Setup.";
-                doneDesc.FontSize = 12.5;
-                doneDesc.Foreground = HexBrush("#FF334155");
-                doneDesc.TextWrapping = TextWrapping.Wrap;
-                doneDesc.Margin = new Thickness(0, 0, 0, 18);
-                _finishPage.Children.Add(doneDesc);
+                _finishPage.Children.Add(doneRow);
 
                 _chkLaunchAfter = new CheckBox();
-                _chkLaunchAfter.Content = "Launch CrossBeam";
+                _chkLaunchAfter.Content = "Open CrossBeam now";
                 _chkLaunchAfter.IsChecked = true;
-                _chkLaunchAfter.FontSize = 12.5;
-                _chkLaunchAfter.Foreground = HexBrush("#FF0F172A");
+                _chkLaunchAfter.Style = chkStyle;
+                _chkLaunchAfter.Margin = new Thickness(2, 2, 0, 0);
                 _finishPage.Children.Add(_chkLaunchAfter);
 
                 bodyGrid.Children.Add(_finishPage);
 
-                bodyHost.Child = bodyGrid;
-                Grid.SetRow(bodyHost, 1);
-                root.Children.Add(bodyHost);
+                main.Children.Add(bodyGrid);
 
-                // 3. Official Bottom Wizard Button Bar
-                Border footerBorder = new Border();
-                footerBorder.Background = HexBrush("#FFF1F5F9");
-                footerBorder.BorderBrush = HexBrush("#FFE2E8F0");
-                footerBorder.BorderThickness = new Thickness(0, 1, 0, 0);
-                footerBorder.Padding = new Thickness(22, 12, 22, 12);
-
+                // 3. Slim Rounded Action Buttons Row
                 StackPanel btnRow = new StackPanel();
                 btnRow.Orientation = Orientation.Horizontal;
                 btnRow.HorizontalAlignment = HorizontalAlignment.Right;
 
-                _primaryBtn = new Button();
-                _primaryBtn.Content = _autoUpdate ? "Update" : "Install";
-                _primaryBtn.MinWidth = 88;
-                _primaryBtn.Padding = new Thickness(16, 6, 16, 6);
-                _primaryBtn.FontSize = 12.5;
-                _primaryBtn.FontWeight = FontWeights.SemiBold;
-                _primaryBtn.Background = HexBrush("#FF0067C0");
-                _primaryBtn.Foreground = Brushes.White;
-                _primaryBtn.BorderBrush = HexBrush("#FF005A9E");
-                _primaryBtn.BorderThickness = new Thickness(1);
-                _primaryBtn.Cursor = Cursors.Hand;
-                _primaryBtn.Click += OnPrimaryClick;
-                btnRow.Children.Add(_primaryBtn);
-
                 _cancelBtn = new Button();
                 _cancelBtn.Content = "Cancel";
-                _cancelBtn.MinWidth = 84;
-                _cancelBtn.Padding = new Thickness(14, 6, 14, 6);
-                _cancelBtn.FontSize = 12.5;
-                _cancelBtn.Margin = new Thickness(8, 0, 0, 0);
-                _cancelBtn.Background = Brushes.White;
-                _cancelBtn.Foreground = HexBrush("#FF0F172A");
-                _cancelBtn.BorderBrush = HexBrush("#FFCBD5E1");
-                _cancelBtn.BorderThickness = new Thickness(1);
-                _cancelBtn.Cursor = Cursors.Hand;
+                _cancelBtn.Padding = new Thickness(16, 7, 16, 7);
+                _cancelBtn.FontSize = 12;
+                _cancelBtn.Style = CreatePillButtonStyle("#FF141C25", "#FF1E293B", "#FFCBD5E1", "#FF243040", 15);
+                _cancelBtn.Margin = new Thickness(0, 0, 8, 0);
                 _cancelBtn.Click += delegate { if (!_busy) Close(); };
                 btnRow.Children.Add(_cancelBtn);
 
-                footerBorder.Child = btnRow;
-                Grid.SetRow(footerBorder, 2);
-                root.Children.Add(footerBorder);
+                _primaryBtn = new Button();
+                _primaryBtn.Content = _autoUpdate ? "Update" : "Install";
+                _primaryBtn.Padding = new Thickness(20, 7, 20, 7);
+                _primaryBtn.FontSize = 12.5;
+                _primaryBtn.FontWeight = FontWeights.SemiBold;
+                _primaryBtn.Style = CreatePillButtonStyle("#FF10B981", "#FF059669", "#FF031910", "#FF34D399", 15);
+                _primaryBtn.Click += OnPrimaryClick;
+                btnRow.Children.Add(_primaryBtn);
 
-                Content = root;
+                main.Children.Add(btnRow);
+
+                _rootCard.Child = main;
+                outerPad.Child = _rootCard;
+                Content = outerPad;
             }
 
             private void OnLoaded(object sender, RoutedEventArgs e)
@@ -551,7 +671,7 @@ namespace CrossBeam.Installer
             {
                 using (System.Windows.Forms.FolderBrowserDialog dlg = new System.Windows.Forms.FolderBrowserDialog())
                 {
-                    dlg.Description = "Choose where to install CrossBeam";
+                    dlg.Description = "Choose install folder";
                     dlg.SelectedPath = string.IsNullOrWhiteSpace(_pathBox.Text) ? GetDefaultInstallDir() : _pathBox.Text;
                     if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
                     {
@@ -567,16 +687,48 @@ namespace CrossBeam.Installer
             {
                 if (_finished)
                 {
-                    if (_chkLaunchAfter.IsChecked == true)
-                    {
-                        string uiExe = Path.Combine(_installedDir, "CrossBeam.UI.exe");
-                        if (File.Exists(uiExe))
-                            Process.Start(new ProcessStartInfo(uiExe) { UseShellExecute = true, WorkingDirectory = _installedDir });
-                    }
+                    LaunchInstalledUi();
                     Close();
                     return;
                 }
                 BeginInstall();
+            }
+
+            private void LaunchInstalledUi()
+            {
+                if (_chkLaunchAfter == null || _chkLaunchAfter.IsChecked == true)
+                {
+                    string uiExe = Path.Combine(_installedDir, "CrossBeam.UI.exe");
+                    if (File.Exists(uiExe))
+                        Process.Start(new ProcessStartInfo(uiExe) { UseShellExecute = true, WorkingDirectory = _installedDir });
+                }
+            }
+
+            private bool CanUseDeltaPatch(string targetDir)
+            {
+                try
+                {
+                    string coreClr = Path.Combine(targetDir, "coreclr.dll");
+                    string wasdk = Path.Combine(targetDir, "Microsoft.ui.xaml.dll");
+                    if (!File.Exists(coreClr) || !File.Exists(wasdk))
+                        return false;
+
+                    string rtFile = Path.Combine(targetDir, ".runtime-id");
+                    if (File.Exists(rtFile))
+                        return string.Equals(File.ReadAllText(rtFile).Trim(), RuntimeStamp, StringComparison.Ordinal);
+
+                    string deps = Path.Combine(targetDir, "CrossBeam.UI.deps.json");
+                    if (File.Exists(deps))
+                    {
+                        string text = File.ReadAllText(deps);
+                        return text.Contains("net10.0") && text.Contains("Microsoft.WindowsAppSDK/2.3.1");
+                    }
+                    return false;
+                }
+                catch
+                {
+                    return false;
+                }
             }
 
             private async void BeginInstall()
@@ -586,15 +738,13 @@ namespace CrossBeam.Installer
 
                 _installedDir = string.IsNullOrWhiteSpace(_pathBox.Text) ? GetDefaultInstallDir() : _pathBox.Text.Trim();
                 bool addStartup = _chkStartup.IsChecked == true;
-                bool addDesktop = _chkDesktop.IsChecked == true;
-                bool addStartMenu = _chkStartMenu.IsChecked == true;
+                bool addShortcuts = _chkShortcuts.IsChecked == true;
 
                 _optionsPage.Visibility = Visibility.Collapsed;
                 _finishPage.Visibility = Visibility.Collapsed;
                 _progressPage.Visibility = Visibility.Visible;
-                _errorBanner.Visibility = Visibility.Collapsed;
+                _errorText.Visibility = Visibility.Collapsed;
 
-                _headerTitle.Text = _autoUpdate ? "Updating CrossBeam" : "Installing CrossBeam";
                 _primaryBtn.IsEnabled = false;
                 _cancelBtn.IsEnabled = false;
 
@@ -603,43 +753,53 @@ namespace CrossBeam.Installer
                     string zipPath = _localZip;
                     string expectedSha = null;
                     string versionLabel = "1.0.0";
+                    bool isDeltaPatch = false;
 
                     if (string.IsNullOrEmpty(zipPath))
                     {
-                        SetProgress("Checking latest release on GitHub...", 8, "github.com/" + _repo);
+                        SetProgress("Checking release...", 8, "github.com/" + _repo, force: true);
                         ReleaseAssetInfo release = await FetchLatestReleaseAsync(_repo);
-                        if (release == null || string.IsNullOrEmpty(release.ZipUrl))
+
+                        if (!string.IsNullOrEmpty(release.VersionTag))
                         {
-                            throw new InvalidOperationException(
-                                "Could not find " + ZipAssetName + " in GitHub Releases for " + _repo + ".");
+                            versionLabel = release.VersionTag;
+                            _versionPill.Text = "v" + versionLabel.TrimStart('v', 'V');
                         }
 
-                        versionLabel = string.IsNullOrEmpty(release.VersionTag) ? "1.0.0" : release.VersionTag;
-                        _headerSubtitle.Text = "Version " + versionLabel.TrimStart('v', 'V') + " · Local Wi-Fi Screen-Edge Portal";
+                        bool hasLocalRuntime = CanUseDeltaPatch(_installedDir);
+                        isDeltaPatch = hasLocalRuntime && !string.IsNullOrEmpty(release.PatchZipUrl);
+
+                        string chosenUrl = isDeltaPatch ? release.PatchZipUrl : release.FullZipUrl;
+                        string chosenShaUrl = isDeltaPatch ? release.PatchShaUrl : release.FullShaUrl;
+                        string chosenName = isDeltaPatch ? PatchZipName : FullZipName;
+
+                        if (string.IsNullOrEmpty(chosenUrl))
+                            throw new InvalidOperationException("Release archive not found on GitHub Releases.");
 
                         string tempZip = Path.Combine(Path.GetTempPath(), "CrossBeam-" + Guid.NewGuid().ToString("N") + ".zip");
-                        await DownloadFileWithProgressAsync(release.ZipUrl, tempZip);
+                        await DownloadFileFastAsync(chosenUrl, tempZip, isDeltaPatch ? "Downloading fast delta patch..." : "Downloading CrossBeam...");
                         zipPath = tempZip;
 
-                        if (!string.IsNullOrEmpty(release.Sha256Url))
-                            expectedSha = await TryDownloadShaAsync(release.Sha256Url);
+                        if (!string.IsNullOrEmpty(chosenShaUrl))
+                            expectedSha = await TryDownloadShaAsync(chosenShaUrl);
                     }
 
                     if (!string.IsNullOrEmpty(expectedSha))
                     {
-                        SetProgress("Verifying SHA-256 package checksum...", 84, "Integrity check");
+                        SetProgress("Verifying checksum...", 84, "SHA-256 check", force: true);
                         string actualSha = await Task.Run(delegate { return ComputeSha256(zipPath); });
                         if (!string.Equals(actualSha, expectedSha, StringComparison.OrdinalIgnoreCase))
-                            throw new InvalidOperationException("Downloaded package failed SHA-256 verification.");
+                            throw new InvalidOperationException("Archive failed SHA-256 checksum.");
                     }
 
-                    SetProgress("Closing previous CrossBeam instances...", 88, _installedDir);
-                    await Task.Run(delegate { StopRunningProcesses(); });
+                    SetProgress("Updating files...", 88, isDeltaPatch ? "Applying changed app files only" : _installedDir, force: true);
+                    int updatedFiles = await Task.Run(delegate
+                    {
+                        StopRunningProcesses();
+                        return ExtractChangedOnly(zipPath, _installedDir, isDeltaPatch);
+                    });
 
-                    SetProgress("Extracting CrossBeam files...", 92, _installedDir);
-                    await Task.Run(delegate { ExtractPackage(zipPath, _installedDir); });
-
-                    SetProgress("Creating shortcuts and registering application...", 97, "");
+                    SetProgress("Finishing setup...", 97, string.Format("{0} file(s) updated", updatedFiles), force: true);
                     await Task.Run(delegate
                     {
                         string uiExe = Path.Combine(_installedDir, "CrossBeam.UI.exe");
@@ -656,16 +816,13 @@ namespace CrossBeam.Installer
                             RunHiddenProcess("powershell.exe", "-NoProfile -NonInteractive -WindowStyle Hidden -Command \"" + psCmd.Replace("\"", "\\\"") + "\"");
                         }
 
-                        if (addStartMenu && File.Exists(uiExe))
+                        if (addShortcuts && File.Exists(uiExe))
                         {
                             string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-                            CreateShortcut(Path.Combine(programs, "CrossBeam.lnk"), uiExe, iconPath, "CrossBeam Screen-Edge Portal");
-                        }
+                            CreateShortcut(Path.Combine(programs, "CrossBeam.lnk"), uiExe, iconPath, "CrossBeam Portal");
 
-                        if (addDesktop && File.Exists(uiExe))
-                        {
                             string desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-                            CreateShortcut(Path.Combine(desktop, "CrossBeam.lnk"), uiExe, iconPath, "CrossBeam Screen-Edge Portal");
+                            CreateShortcut(Path.Combine(desktop, "CrossBeam.lnk"), uiExe, iconPath, "CrossBeam Portal");
                         }
 
                         string selfSrc = Process.GetCurrentProcess().MainModule.FileName;
@@ -687,19 +844,19 @@ namespace CrossBeam.Installer
                     }
                     catch { }
 
+                    SetProgress("Complete", 100, isDeltaPatch ? "Fast delta update applied" : "Ready", force: true);
+
                     _busy = false;
                     _finished = true;
 
                     if (_autoUpdate)
                     {
-                        string launchUi = Path.Combine(_installedDir, "CrossBeam.UI.exe");
-                        if (File.Exists(launchUi))
-                            Process.Start(new ProcessStartInfo(launchUi) { UseShellExecute = true, WorkingDirectory = _installedDir });
+                        await Task.Delay(260);
+                        LaunchInstalledUi();
                         Close();
                         return;
                     }
 
-                    _headerTitle.Text = "Installation Complete";
                     _progressPage.Visibility = Visibility.Collapsed;
                     _finishPage.Visibility = Visibility.Visible;
                     _primaryBtn.Content = "Finish";
@@ -712,21 +869,33 @@ namespace CrossBeam.Installer
                     _primaryBtn.Content = "Retry";
                     _primaryBtn.IsEnabled = true;
                     _cancelBtn.IsEnabled = true;
-                    _progressBar.Value = 0;
-                    _statusText.Text = "Installation could not complete";
-                    _progressDetail.Text = "Please check your internet connection and retry.";
-                    _errorBanner.Text = ex.Message;
-                    _errorBanner.Visibility = Visibility.Visible;
+                    SetProgress("Could not finish setup", 0, "Check connection and retry", force: true);
+                    _errorText.Text = ex.Message;
+                    _errorText.Visibility = Visibility.Visible;
                 }
             }
 
-            private void SetProgress(string status, double pct, string detail)
+            private void SetProgress(string status, double pct, string detail, bool force)
             {
-                Dispatcher.Invoke(new Action(delegate
+                long now = Environment.TickCount;
+                if (!force && (now - _lastUiTick) < 55)
+                    return;
+                _lastUiTick = now;
+
+                Dispatcher.BeginInvoke(new Action(delegate
                 {
                     _statusText.Text = status;
-                    _progressBar.Value = pct;
-                    _progressDetail.Text = detail;
+                    _pctText.Text = string.Format("{0:0}%", pct);
+                    _detailText.Text = detail;
+
+                    double trackW = _barTrack.ActualWidth > 10 ? _barTrack.ActualWidth : 364.0;
+                    double targetW = Math.Max(0.0, Math.Min(trackW, trackW * (pct / 100.0)));
+
+                    DoubleAnimation anim = new DoubleAnimation(targetW, TimeSpan.FromMilliseconds(160));
+                    QuadraticEase ease = new QuadraticEase();
+                    ease.EasingMode = EasingMode.EaseOut;
+                    anim.EasingFunction = ease;
+                    _barFill.BeginAnimation(FrameworkElement.WidthProperty, anim);
                 }));
             }
 
@@ -736,25 +905,24 @@ namespace CrossBeam.Installer
                 {
                     using (HttpClient http = new HttpClient())
                     {
-                        http.Timeout = TimeSpan.FromSeconds(20);
+                        http.Timeout = TimeSpan.FromSeconds(12);
                         http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "CrossBeamSetup/1.0.0");
                         http.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/vnd.github+json");
 
                         string json = await http.GetStringAsync("https://api.github.com/repos/" + repo + "/releases/latest");
                         ReleaseAssetInfo parsed = ParseReleaseJson(json);
-                        if (parsed != null && !string.IsNullOrEmpty(parsed.ZipUrl))
+                        if (parsed != null && !string.IsNullOrEmpty(parsed.FullZipUrl))
                             return parsed;
                     }
                 }
-                catch
-                {
-                    // Fallback below if GitHub API is rate-limited
-                }
+                catch { }
 
                 ReleaseAssetInfo fallback = new ReleaseAssetInfo();
                 fallback.VersionTag = "1.0.0";
-                fallback.ZipUrl = "https://github.com/" + repo + "/releases/latest/download/" + ZipAssetName;
-                fallback.Sha256Url = "https://github.com/" + repo + "/releases/latest/download/" + ZipAssetName + ".sha256";
+                fallback.FullZipUrl = "https://github.com/" + repo + "/releases/latest/download/" + FullZipName;
+                fallback.FullShaUrl = "https://github.com/" + repo + "/releases/latest/download/" + FullZipName + ".sha256";
+                fallback.PatchZipUrl = "https://github.com/" + repo + "/releases/latest/download/" + PatchZipName;
+                fallback.PatchShaUrl = "https://github.com/" + repo + "/releases/latest/download/" + PatchZipName + ".sha256";
                 return fallback;
             }
 
@@ -776,16 +944,16 @@ namespace CrossBeam.Installer
                         if (a == null) continue;
                         string name = a.ContainsKey("name") && a["name"] != null ? a["name"].ToString() : "";
                         string dl = a.ContainsKey("browser_download_url") && a["browser_download_url"] != null ? a["browser_download_url"].ToString() : "";
-                        if (string.Equals(name, ZipAssetName, StringComparison.OrdinalIgnoreCase))
-                            info.ZipUrl = dl;
-                        else if (name.EndsWith(".sha256", StringComparison.OrdinalIgnoreCase))
-                            info.Sha256Url = dl;
+                        if (string.Equals(name, FullZipName, StringComparison.OrdinalIgnoreCase)) info.FullZipUrl = dl;
+                        else if (string.Equals(name, FullZipName + ".sha256", StringComparison.OrdinalIgnoreCase)) info.FullShaUrl = dl;
+                        else if (string.Equals(name, PatchZipName, StringComparison.OrdinalIgnoreCase)) info.PatchZipUrl = dl;
+                        else if (string.Equals(name, PatchZipName + ".sha256", StringComparison.OrdinalIgnoreCase)) info.PatchShaUrl = dl;
                     }
                 }
                 return info;
             }
 
-            private async Task DownloadFileWithProgressAsync(string url, string destPath)
+            private async Task DownloadFileFastAsync(string url, string destPath, string statusLabel)
             {
                 using (HttpClient http = new HttpClient())
                 {
@@ -800,22 +968,22 @@ namespace CrossBeam.Installer
                         DateTime start = DateTime.UtcNow;
 
                         using (Stream src = await resp.Content.ReadAsStreamAsync())
-                        using (FileStream fs = File.Create(destPath))
+                        using (FileStream fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.None, 262144, useAsync: true))
                         {
-                            byte[] buf = new byte[65536];
+                            byte[] buf = new byte[262144];
                             int n;
                             while ((n = await src.ReadAsync(buf, 0, buf.Length)) > 0)
                             {
                                 await fs.WriteAsync(buf, 0, n);
                                 readTotal += n;
 
-                                double elapsed = Math.Max(0.2, (DateTime.UtcNow - start).TotalSeconds);
+                                double elapsed = Math.Max(0.15, (DateTime.UtcNow - start).TotalSeconds);
                                 double mbps = (readTotal / 1048576.0) / elapsed;
                                 double pct = total > 0 ? 10.0 + (70.0 * readTotal / total) : 45.0;
                                 string detail = total > 0
-                                    ? string.Format("{0:F1} MB / {1:F1} MB ({2:F1} MB/s)", readTotal / 1048576.0, total / 1048576.0, mbps)
-                                    : string.Format("{0:F1} MB downloaded ({1:F1} MB/s)", readTotal / 1048576.0, mbps);
-                                SetProgress("Downloading " + ZipAssetName + "...", pct, detail);
+                                    ? string.Format("{0:F1} / {1:F1} MB  \u2022  {2:F1} MB/s", readTotal / 1048576.0, total / 1048576.0, mbps)
+                                    : string.Format("{0:F1} MB  \u2022  {1:F1} MB/s", readTotal / 1048576.0, mbps);
+                                SetProgress(statusLabel, pct, detail, force: false);
                             }
                         }
                     }
@@ -828,7 +996,7 @@ namespace CrossBeam.Installer
                 {
                     using (HttpClient http = new HttpClient())
                     {
-                        http.Timeout = TimeSpan.FromSeconds(15);
+                        http.Timeout = TimeSpan.FromSeconds(10);
                         http.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "CrossBeamSetup/1.0.0");
                         string raw = await http.GetStringAsync(url);
                         if (string.IsNullOrWhiteSpace(raw)) return null;
@@ -836,10 +1004,7 @@ namespace CrossBeam.Installer
                         return parts.Length > 0 ? parts[0].Trim() : null;
                     }
                 }
-                catch
-                {
-                    return null;
-                }
+                catch { return null; }
             }
 
             private static string ComputeSha256(string path)
@@ -849,15 +1014,16 @@ namespace CrossBeam.Installer
                 {
                     byte[] hash = sha.ComputeHash(fs);
                     StringBuilder sb = new StringBuilder(hash.Length * 2);
-                    for (int i = 0; i < hash.Length; i++)
-                        sb.Append(hash[i].ToString("x2"));
+                    for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
                     return sb.ToString();
                 }
             }
 
-            private static void ExtractPackage(string zipPath, string targetDir)
+            private static int ExtractChangedOnly(string zipPath, string targetDir, bool isDeltaPatch)
             {
                 Directory.CreateDirectory(targetDir);
+                int updatedCount = 0;
+
                 using (ZipArchive archive = ZipFile.OpenRead(zipPath))
                 {
                     string fullTarget = Path.GetFullPath(targetDir);
@@ -873,9 +1039,51 @@ namespace CrossBeam.Installer
                         if (!dest.StartsWith(fullTarget, StringComparison.OrdinalIgnoreCase))
                             continue;
 
+                        if (File.Exists(dest))
+                        {
+                            FileInfo existing = new FileInfo(dest);
+                            if (existing.Length == entry.Length)
+                            {
+                                // Skip unchanged shared runtime DLLs by length; verify exact SHA-256 on delta patch files.
+                                if (!isDeltaPatch && !entry.Name.StartsWith("CrossBeam", StringComparison.OrdinalIgnoreCase))
+                                    continue;
+
+                                if (AreStreamAndFileIdentical(entry, dest))
+                                    continue;
+                            }
+                        }
+
                         Directory.CreateDirectory(Path.GetDirectoryName(dest));
                         entry.ExtractToFile(dest, true);
+                        updatedCount++;
                     }
+                }
+
+                return updatedCount;
+            }
+
+            private static bool AreStreamAndFileIdentical(ZipArchiveEntry entry, string diskPath)
+            {
+                try
+                {
+                    byte[] hashEntry;
+                    using (SHA256 sha = SHA256.Create())
+                    using (Stream s = entry.Open())
+                        hashEntry = sha.ComputeHash(s);
+
+                    byte[] hashDisk;
+                    using (SHA256 sha = SHA256.Create())
+                    using (FileStream fs = File.OpenRead(diskPath))
+                        hashDisk = sha.ComputeHash(fs);
+
+                    if (hashEntry.Length != hashDisk.Length) return false;
+                    for (int i = 0; i < hashEntry.Length; i++)
+                        if (hashEntry[i] != hashDisk[i]) return false;
+                    return true;
+                }
+                catch
+                {
+                    return false;
                 }
             }
 

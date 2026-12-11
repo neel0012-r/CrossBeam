@@ -8,14 +8,19 @@ $ErrorActionPreference = "Stop"
 $Root = $PSScriptRoot
 $PublishRoot = Join-Path $Root "publish"
 $WorkerStage = Join-Path $PublishRoot "_worker"
+$PatchStage = Join-Path $PublishRoot "_patch"
 $AppStage = Join-Path $PublishRoot "app"
-$ZipPath = Join-Path $PublishRoot "CrossBeam-win-x64.zip"
-$ShaPath = Join-Path $PublishRoot "CrossBeam-win-x64.zip.sha256"
+$FullZipPath = Join-Path $PublishRoot "CrossBeam-win-x64.zip"
+$FullShaPath = Join-Path $PublishRoot "CrossBeam-win-x64.zip.sha256"
+$PatchZipPath = Join-Path $PublishRoot "CrossBeam-app.zip"
+$PatchShaPath = Join-Path $PublishRoot "CrossBeam-app.zip.sha256"
 $SetupExe = Join-Path $PublishRoot "CrossBeamSetup.exe"
+$RuntimeId = "net10.0-wasdk2.3.1"
 
 Write-Host "==> Cleaning previous publish output..." -ForegroundColor Cyan
-if (Test-Path $WorkerStage) { Remove-Item -Recurse -Force $WorkerStage }
-if (Test-Path $AppStage) { Remove-Item -Recurse -Force $AppStage }
+foreach ($dir in @($WorkerStage, $PatchStage, $AppStage)) {
+    if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
+}
 New-Item -ItemType Directory -Force -Path $PublishRoot | Out-Null
 
 Write-Host "==> Restoring & testing CrossBeam solution..." -ForegroundColor Cyan
@@ -34,21 +39,37 @@ if ($LASTEXITCODE -ne 0) { throw "UI publish failed." }
 
 Write-Host "==> Merging Worker & UI into unified release folder..." -ForegroundColor Cyan
 Copy-Item -Path (Join-Path $WorkerStage "*") -Destination $AppStage -Force -Recurse
-# Ensure UI's deps/assemblies aren't overwritten if identical, or keep UI's top-level runtime files
 & $DotnetPath publish (Join-Path $Root "src\CrossBeam.UI\CrossBeam.UI.csproj") `
     -c $Configuration -p:Platform=x64 -r win-x64 --self-contained true --no-restore -o $AppStage | Out-Null
 
-# Remove debug PDBs from end-user release zip to shrink archive size
+# Strip debug PDBs & stamp runtime fingerprint for delta updates
 Get-ChildItem -Path $AppStage -Filter "*.pdb" -Recurse | Remove-Item -Force -ErrorAction SilentlyContinue
+[System.IO.File]::WriteAllText((Join-Path $AppStage ".runtime-id"), $RuntimeId, (New-Object System.Text.UTF8Encoding($false)))
 
-Write-Host "==> Creating release archive $ZipPath..." -ForegroundColor Cyan
-if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
-Compress-Archive -Path (Join-Path $AppStage "*") -DestinationPath $ZipPath -CompressionLevel Optimal
+Write-Host "==> Creating full archive $FullZipPath..." -ForegroundColor Cyan
+if (Test-Path $FullZipPath) { Remove-Item -Force $FullZipPath }
+Compress-Archive -Path (Join-Path $AppStage "*") -DestinationPath $FullZipPath -CompressionLevel Optimal
+$fullHash = (Get-FileHash -Path $FullZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+"$fullHash  CrossBeam-win-x64.zip" | Out-File -FilePath $FullShaPath -Encoding ascii
 
-$hash = (Get-FileHash -Path $ZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
-"$hash  CrossBeam-win-x64.zip" | Out-File -FilePath $ShaPath -Encoding ascii
+Write-Host "==> Creating lightweight delta patch $PatchZipPath..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Force -Path $PatchStage | Out-Null
+Get-ChildItem -Path $AppStage -File | Where-Object {
+    $_.Name -like "CrossBeam*" -or $_.Name -in @("app.ico", "tray.ico", ".runtime-id")
+} | ForEach-Object {
+    Copy-Item -Path $_.FullName -Destination (Join-Path $PatchStage $_.Name) -Force
+}
+$assetsSrc = Join-Path $AppStage "Assets"
+if (Test-Path $assetsSrc) {
+    Copy-Item -Path $assetsSrc -Destination (Join-Path $PatchStage "Assets") -Recurse -Force
+}
 
-Write-Host "==> Compiling tiny online GitHub installer CrossBeamSetup.exe..." -ForegroundColor Cyan
+if (Test-Path $PatchZipPath) { Remove-Item -Force $PatchZipPath }
+Compress-Archive -Path (Join-Path $PatchStage "*") -DestinationPath $PatchZipPath -CompressionLevel Optimal
+$patchHash = (Get-FileHash -Path $PatchZipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+"$patchHash  CrossBeam-app.zip" | Out-File -FilePath $PatchShaPath -Encoding ascii
+
+Write-Host "==> Compiling slim dark-emerald online installer CrossBeamSetup.exe..." -ForegroundColor Cyan
 if (-not (Test-Path $CscPath)) { throw "csc.exe not found at $CscPath" }
 
 $WpfDir = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF"
@@ -79,7 +100,10 @@ $CscArgs = @(
 if ($LASTEXITCODE -ne 0) { throw "Setup compiler failed." }
 
 Remove-Item -Recurse -Force $WorkerStage -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force $PatchStage -ErrorAction SilentlyContinue
 
 Write-Host ""
 Write-Host "Release artifacts ready in ${PublishRoot}:" -ForegroundColor Green
-Get-Item $SetupExe, $ZipPath, $ShaPath | Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length / 1MB, 2)}}, @{N='SizeKB';E={[math]::Round($_.Length / 1KB, 1)}} | Format-Table -AutoSize
+Get-Item $SetupExe, $PatchZipPath, $PatchShaPath, $FullZipPath, $FullShaPath |
+    Select-Object Name, @{N='SizeMB';E={[math]::Round($_.Length / 1MB, 2)}}, @{N='SizeKB';E={[math]::Round($_.Length / 1KB, 1)}} |
+    Format-Table -AutoSize
