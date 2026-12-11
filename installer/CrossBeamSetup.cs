@@ -20,7 +20,6 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
-using System.Windows.Shell;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("CrossBeam Setup")]
@@ -221,7 +220,7 @@ namespace CrossBeam.Installer
             [DllImport("dwmapi.dll")]
             public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
 
-            public static bool TryEnableWin11MicaDark(IntPtr hwnd)
+            public static bool TryEnableWin11DarkTitlebar(IntPtr hwnd)
             {
                 try
                 {
@@ -231,12 +230,8 @@ namespace CrossBeam.Installer
                     int round = 2; /* DWMWCP_ROUND */
                     DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
 
-                    MARGINS m = new MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-                    DwmExtendFrameIntoClientArea(hwnd, ref m);
-
-                    int mica = 2; /* DWMSBT_MAINWINDOW = Mica Base (matching CrossBeam.UI) */
-                    int hr = DwmSetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, ref mica, sizeof(int));
-                    return hr == 0;
+                    int mica = 2; /* DWMSBT_MAINWINDOW */
+                    return DwmSetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, ref mica, sizeof(int)) == 0;
                 }
                 catch
                 {
@@ -288,19 +283,13 @@ namespace CrossBeam.Installer
                 _installedDir = GetDefaultInstallDir();
 
                 Title = "CrossBeam Setup";
-                Width = 446;
+                Width = 462;
                 SizeToContent = SizeToContent.Height;
                 WindowStartupLocation = WindowStartupLocation.CenterScreen;
                 WindowStyle = WindowStyle.SingleBorderWindow;
                 ResizeMode = ResizeMode.CanMinimize;
                 AllowsTransparency = false;
                 Background = Hex("#FF1C2028");
-
-                WindowChrome chrome = new WindowChrome();
-                chrome.CaptionHeight = 0;
-                chrome.ResizeBorderThickness = new Thickness(0);
-                chrome.GlassFrameThickness = new Thickness(-1);
-                WindowChrome.SetWindowChrome(this, chrome);
 
                 try
                 {
@@ -323,15 +312,7 @@ namespace CrossBeam.Installer
             private void OnSourceInitialized(object sender, EventArgs e)
             {
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
-                HwndSource src = HwndSource.FromHwnd(hwnd);
-                if (DwmNative.TryEnableWin11MicaDark(hwnd))
-                {
-                    Background = Brushes.Transparent;
-                    if (src != null && src.CompositionTarget != null)
-                        src.CompositionTarget.BackgroundColor = Colors.Transparent;
-                    _windowSurface.Background = Brushes.Transparent;
-                    _windowSurface.BorderThickness = new Thickness(0);
-                }
+                DwmNative.TryEnableWin11DarkTitlebar(hwnd);
             }
 
             private static Brush Hex(string hex)
@@ -440,18 +421,17 @@ namespace CrossBeam.Installer
 
                 StackPanel main = new StackPanel();
 
-                // 1. Win11-style Slim Titlebar matching CrossBeam.UI
+                // 1. Clean Brand Header (uses single native Win11 dark Mica titlebar above it — zero duplicate caption buttons)
                 Grid titleBar = new Grid();
                 titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 if (_appIconSource != null)
                 {
                     Image icoImg = new Image();
                     icoImg.Source = _appIconSource;
-                    icoImg.Width = 24;
-                    icoImg.Height = 24;
+                    icoImg.Width = 30;
+                    icoImg.Height = 30;
                     RenderOptions.SetBitmapScalingMode(icoImg, BitmapScalingMode.HighQuality);
                     Grid.SetColumn(icoImg, 0);
                     titleBar.Children.Add(icoImg);
@@ -460,12 +440,12 @@ namespace CrossBeam.Installer
                 StackPanel brandRow = new StackPanel();
                 brandRow.Orientation = Orientation.Horizontal;
                 brandRow.VerticalAlignment = VerticalAlignment.Center;
-                brandRow.Margin = new Thickness(10, 0, 0, 0);
+                brandRow.Margin = new Thickness(11, 0, 0, 0);
 
                 TextBlock titleTxt = new TextBlock();
                 titleTxt.Text = "CrossBeam";
                 titleTxt.FontFamily = new FontFamily("Segoe UI");
-                titleTxt.FontSize = 14;
+                titleTxt.FontSize = 15;
                 titleTxt.FontWeight = FontWeights.SemiBold;
                 titleTxt.Foreground = Hex("#FFF8FAFC");
                 titleTxt.VerticalAlignment = VerticalAlignment.Center;
@@ -491,31 +471,6 @@ namespace CrossBeam.Installer
 
                 Grid.SetColumn(brandRow, 1);
                 titleBar.Children.Add(brandRow);
-
-                StackPanel winBtns = new StackPanel();
-                winBtns.Orientation = Orientation.Horizontal;
-
-                Button minBtn = new Button();
-                minBtn.Content = "\u2014";
-                minBtn.Width = 28;
-                minBtn.Height = 26;
-                minBtn.FontSize = 10;
-                minBtn.Style = CreateFluentButtonStyle("#00000000", "#18FFFFFF", "#FFCBD5E1", "#00000000", 6);
-                minBtn.Margin = new Thickness(0, 0, 2, 0);
-                minBtn.Click += delegate { WindowState = WindowState.Minimized; };
-                winBtns.Children.Add(minBtn);
-
-                Button xBtn = new Button();
-                xBtn.Content = "\u2715";
-                xBtn.Width = 28;
-                xBtn.Height = 26;
-                xBtn.FontSize = 10.5;
-                xBtn.Style = CreateFluentButtonStyle("#00000000", "#C42B1C", "#FFCBD5E1", "#00000000", 6);
-                xBtn.Click += delegate { if (!_busy) Close(); };
-                winBtns.Children.Add(xBtn);
-
-                Grid.SetColumn(winBtns, 2);
-                titleBar.Children.Add(winBtns);
 
                 main.Children.Add(titleBar);
 
@@ -562,7 +517,8 @@ namespace CrossBeam.Installer
                 _pathBox.BorderThickness = new Thickness(0);
                 _pathBox.Foreground = Hex("#FFE2E8F0");
                 _pathBox.FontFamily = new FontFamily("Segoe UI");
-                _pathBox.FontSize = 12;
+                _pathBox.FontSize = 11.5;
+                _pathBox.Margin = new Thickness(0, 0, 8, 0);
                 _pathBox.VerticalContentAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(_pathBox, 0);
                 pathGrid.Children.Add(_pathBox);

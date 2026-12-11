@@ -26,8 +26,11 @@ internal static class Win32Interop
     public const byte AC_SRC_ALPHA = 0x01;
 
     public const uint WM_DESTROY = 0x0002;
+    public const uint WM_PAINT = 0x000F;
+    public const uint WM_ERASEBKGND = 0x0014;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_COMMAND = 0x0111;
+    public const uint SWP_NOCOPYBITS = 0x0100;
     public const uint WM_TIMER = 0x0113;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_DPICHANGED = 0x02E0;
@@ -62,6 +65,7 @@ internal static class Win32Interop
     public const uint TPM_RIGHTALIGN = 0x0008;
     public const uint TPM_BOTTOMALIGN = 0x0020;
 
+    public const uint CF_TEXT = 1;
     public const uint CF_UNICODETEXT = 13;
     public const uint CF_DIB = 8;
     public const uint CF_HDROP = 15;
@@ -215,6 +219,24 @@ internal static class Win32Interop
     {
         public float X, Y, Width, Height;
         public RectF(float x, float y, float w, float h) { X = x; Y = y; Width = w; Height = h; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MARGINS
+    {
+        public int Left, Right, Top, Bottom;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PAINTSTRUCT
+    {
+        public nint hdc;
+        public int fErase;
+        public RECT rcPaint;
+        public int fRestore;
+        public int fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[]? rgbReserved;
     }
 
     [ComImport]
@@ -431,7 +453,44 @@ internal static class Win32Interop
     public static extern bool DeleteObject(nint ho);
 
     [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool BitBlt(
+        nint hdc, int x, int y, int cx, int cy,
+        nint hdcSrc, int x1, int y1, uint rop);
+
+    [DllImport("gdi32.dll")]
     public static extern nint CreateDIBSection(nint hdc, ref BITMAPINFO pbmi, uint usage, out nint ppvBits, nint hSection, uint offset);
+
+    [DllImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GdiAlphaBlend(
+        nint hdcDest, int xoriginDest, int yoriginDest, int wDest, int hDest,
+        nint hdcSrc, int xoriginSrc, int yoriginSrc, int wSrc, int hSrc, BLENDFUNCTION ftn);
+
+    [DllImport("user32.dll")]
+    public static extern nint BeginPaint(nint hWnd, out PAINTSTRUCT lpPaint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool EndPaint(nint hWnd, ref PAINTSTRUCT lpPaint);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool InvalidateRect(nint hWnd, nint lpRect, [MarshalAs(UnmanagedType.Bool)] bool bErase);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool UpdateWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool DrawIconEx(nint hdc, int xLeft, int yTop, nint hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, nint hbrFlickerFreeDraw, uint diFlags);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref MARGINS margins);
 
     // Shell32 & Ole32
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
@@ -537,6 +596,15 @@ internal static class Win32Interop
 
     [DllImport("gdiplus.dll", CharSet = CharSet.Unicode)]
     public static extern int GdipDrawString(nint graphics, string text, int length, nint font, ref RectF layoutRect, nint stringFormat, nint brush);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipCreateBitmapFromHICON(nint hicon, out nint bitmap);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDrawImageRectI(nint graphics, nint image, int x, int y, int width, int height);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDisposeImage(nint image);
 
     public static IReadOnlyList<WorkAreaRect> GetMonitorWorkAreas()
     {
