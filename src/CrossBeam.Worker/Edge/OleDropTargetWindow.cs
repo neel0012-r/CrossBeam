@@ -37,6 +37,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
     private nint _mouseHook;
     private WorkAreaRect _monitorRect;
+    private WorkAreaRect _pillBoundsRect;
     private WorkAreaRect _edgeSpanRect;
     private WorkAreaRect _activeAnchorRect;
     private EdgeSide _activeSide = EdgeSide.Right;
@@ -96,25 +97,30 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
         var monitors = Win32Interop.GetMonitorWorkAreas();
         _monitorRect = MonitorEdgeLocator.SelectOutermostMonitor(monitors, settings.Edge);
-        _edgeSpanRect = ComputeFullEdgeSpan(_monitorRect, settings.Edge);
 
         uint dpi = Win32Interop.GetDpiForWindow(_hwnd);
         _dpiScale = dpi >= 96 ? Math.Clamp(dpi / 96.0, 1.0, 3.0) : 1.0;
 
+        bool autoHide = Win32Interop.IsTaskbarAutoHideEnabled();
+        int safeBottomPx = (int)Math.Round((autoHide ? 84 : 48) * _dpiScale);
+        int safeBottomEdge = Math.Max(_monitorRect.Top + 140, _monitorRect.Bottom - safeBottomPx);
+        _pillBoundsRect = new WorkAreaRect(_monitorRect.Left, _monitorRect.Top, _monitorRect.Right, safeBottomEdge);
+        _edgeSpanRect = ComputeFullEdgeSpan(_monitorRect, settings.Edge, _dpiScale, safeBottomPx);
+
         DisarmAndHideAll(smoothPill: false);
     }
 
-    private static WorkAreaRect ComputeFullEdgeSpan(WorkAreaRect mon, EdgeSide side)
+    private static WorkAreaRect ComputeFullEdgeSpan(WorkAreaRect mon, EdgeSide side, double dpiScale, int safeBottomPx)
     {
         if (side == EdgeSide.Top)
         {
-            int l = Math.Min(mon.Right - 180, mon.Left + 60);
-            int r = Math.Max(l + 120, mon.Right - 160);
+            int l = Math.Min(mon.Right - 180, mon.Left + (int)Math.Round(60 * dpiScale));
+            int r = Math.Max(l + 120, mon.Right - (int)Math.Round(160 * dpiScale));
             return new WorkAreaRect(l, mon.Top, r, mon.Top + 8);
         }
 
-        int t = Math.Min(mon.Bottom - 120, mon.Top + 48);
-        int b = Math.Max(t + 100, mon.Bottom - 48);
+        int t = Math.Min(mon.Bottom - 120, mon.Top + (int)Math.Round(48 * dpiScale));
+        int b = Math.Max(t + 100, mon.Bottom - safeBottomPx);
         return side == EdgeSide.Left
             ? new WorkAreaRect(mon.Left, t, mon.Left + 8, b)
             : new WorkAreaRect(mon.Right - 8, t, mon.Right, b);
@@ -142,16 +148,16 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         if (dist <= ExpandPx)
         {
             _pillExpanded = true;
-            _pill.ExpandToPill(_activeAnchorRect, _monitorRect, settings.Edge, settings.DeliveryMode, devices, _currentHint);
+            _pill.ExpandToPill(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, devices, _currentHint);
         }
         else
         {
             _pillExpanded = false;
-            _pill.ShowEdgeHandle(_activeAnchorRect, _monitorRect, settings.Edge, settings.DeliveryMode, devices, _currentHint);
+            _pill.ShowEdgeHandle(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, devices, _currentHint);
         }
 
         var approach = ComputeExactStrip(ApproachPx + 24);
-        var targetPill = _pill.ComputeTargetPillRect(_activeAnchorRect, _monitorRect, settings.Edge, settings.DeliveryMode, devices);
+        var targetPill = _pill.ComputeTargetPillRect(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, devices);
         int unionL = Math.Min(approach.Left, targetPill.Left);
         int unionT = Math.Min(approach.Top, targetPill.Top);
         int unionR = Math.Max(approach.Right, targetPill.Right);
@@ -175,7 +181,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             {
                 _pillExpanded = true;
                 var settings = _settingsProvider();
-                _pill.ExpandToPill(_activeAnchorRect, _monitorRect, settings.Edge, settings.DeliveryMode, _devicesProvider(), _currentHint);
+                _pill.ExpandToPill(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, _devicesProvider(), _currentHint);
             }
         }
         else if (_pillExpanded)
@@ -189,7 +195,8 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
     public int DragLeave()
     {
-        DisarmAndHideAll(smoothPill: true);
+        // Preserve active mouse button tracking if the user pulled back while STILL dragging the same file!
+        DisarmAndHideAll(smoothPill: true, preserveActiveButton: true);
         if (_settingsProvider().TrimIdleMemory)
             Win32Interop.TrimWorkingSet();
         return 0;
@@ -232,7 +239,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             _ => Math.Max(0, _monitorRect.Right - pt.x)
         };
 
-    private void DisarmAndHideAll(bool smoothPill)
+    private void DisarmAndHideAll(bool smoothPill, bool preserveActiveButton = false)
     {
         Win32Interop.KillTimer(_hwnd, WatchdogTimerId);
         _inOleDrag = false;
@@ -240,9 +247,20 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         _pillExpanded = false;
         _triggerArmed = false;
         _handleRequested = false;
-        _leftDown = false;
-        _dragMovedEnough = false;
-        _ignoreThisDrag = false;
+
+        bool keepDragging = preserveActiveButton && (Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) != 0;
+        if (keepDragging)
+        {
+            _leftDown = true;
+            _dragMovedEnough = true;
+            _ignoreThisDrag = false;
+        }
+        else
+        {
+            _leftDown = false;
+            _dragMovedEnough = false;
+            _ignoreThisDrag = false;
+        }
 
         Win32Interop.ShowWindow(_hwnd, Win32Interop.SW_HIDE);
         if (smoothPill)
@@ -399,6 +417,10 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             if (msg == Win32Interop.WM_LBUTTONDOWN)
             {
                 var info = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                _inOleDrag = false;
+                _oleMouseUpTick = 0;
+                _triggerArmed = false;
+                _pillExpanded = false;
                 _leftDown = true;
                 _downX = info.pt.x;
                 _downY = info.pt.y;
@@ -419,12 +441,13 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                     Win32Interop.PostMessageW(_hwnd, WM_PROXIMITY_HIDE, nint.Zero, nint.Zero);
                 }
             }
-            else if (msg == Win32Interop.WM_MOUSEMOVE && _leftDown && !_ignoreThisDrag && !_inOleDrag)
+            else if (msg == Win32Interop.WM_MOUSEMOVE && !_inOleDrag)
             {
                 if ((Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) == 0)
                 {
                     _leftDown = false;
                     _dragMovedEnough = false;
+                    _ignoreThisDrag = false;
                     if (_handleRequested || _triggerArmed)
                     {
                         _handleRequested = false;
@@ -434,6 +457,18 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                 }
 
                 var info = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                if (!_leftDown)
+                {
+                    // Re-latch if LBUTTON is physically held during movement after DragLeave/focus transition
+                    _leftDown = true;
+                    _downX = info.pt.x;
+                    _downY = info.pt.y;
+                    _dragMovedEnough = false;
+                    _ignoreThisDrag = IsWindowChromeOrScrollbarClick(info.pt);
+                }
+                if (_ignoreThisDrag)
+                    return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+
                 if (!_dragMovedEnough)
                 {
                     if (Math.Abs(info.pt.x - _downX) + Math.Abs(info.pt.y - _downY) >= 24)
@@ -511,13 +546,17 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                 {
                     if (_oleMouseUpTick == 0)
                         _oleMouseUpTick = Environment.TickCount64;
-                    else if (Environment.TickCount64 - _oleMouseUpTick >= 450)
+                    else if (Environment.TickCount64 - _oleMouseUpTick >= 260)
                         DisarmAndHideAll(smoothPill: true);
                 }
                 else
                 {
                     DisarmAndHideAll(smoothPill: false);
                 }
+            }
+            else
+            {
+                _oleMouseUpTick = 0;
             }
             return nint.Zero;
         }

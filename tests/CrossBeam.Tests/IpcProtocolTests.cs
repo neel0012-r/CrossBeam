@@ -45,4 +45,33 @@ public sealed class IpcProtocolTests
         Assert.NotNull(decodedState);
         Assert.Equal(58921, decodedState!.Port);
     }
+
+    [Fact]
+    public void IpcProtocol_RoundTripSerializesSessionWindowSize()
+    {
+        var req = WorkerIpcRequest.Create(IpcCommand.SetWindowSize, new WindowSizePayload
+        {
+            WidthPx = 940,
+            HeightPx = 580
+        });
+
+        var parsed = WorkerIpcSerializer.DeserializeRequest(WorkerIpcSerializer.Serialize(req));
+        Assert.NotNull(parsed);
+        Assert.Equal(IpcCommand.SetWindowSize, parsed!.Command);
+
+        var payload = parsed.ReadPayload<WindowSizePayload>();
+        Assert.NotNull(payload);
+        Assert.Equal(940, payload!.WidthPx);
+        Assert.Equal(580, payload.HeightPx);
+
+        var state = new WorkerStateSnapshot
+        {
+            LastWindowWidthPx = 940,
+            LastWindowHeightPx = 580
+        };
+        var decoded = WorkerIpcSerializer.DeserializeResponse(
+            WorkerIpcSerializer.Serialize(WorkerIpcResponse.Ok(state)))!.ReadData<WorkerStateSnapshot>();
+        Assert.Equal(940, decoded!.LastWindowWidthPx);
+        Assert.Equal(580, decoded.LastWindowHeightPx);
+    }
 }

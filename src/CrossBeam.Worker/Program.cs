@@ -87,7 +87,7 @@ internal static class Program
             tray.PostToSta(() =>
             {
                 if (settings.ShowCornerToast)
-                    pill.ShowToast("Pairing Request", $"{req.DeviceName} wants to bond — open CrossBeam");
+                    tray.ShowWindowsNotification("Pairing Request", $"{req.DeviceName} wants to bond — open CrossBeam");
             });
         };
 
@@ -99,7 +99,7 @@ internal static class Program
                     Win32Interop.SetClipboardUnicodeText(txt);
 
                 if (settings.ShowCornerToast)
-                    pill.ShowToast("Received from Phone", item.DisplayName);
+                    tray.ShowWindowsNotification("Received from Phone", item.DisplayName);
 
                 if (settings.TrimIdleMemory)
                     Win32Interop.TrimWorkingSet();
@@ -112,7 +112,6 @@ internal static class Program
         {
             settings.EnableDragTrigger = !paused;
             edgeTrigger.Reposition();
-            pill.ShowToast("CrossBeam", paused ? "Edge trigger paused" : "Edge trigger active");
         };
         tray.DisplayGeometryChanged += () => edgeTrigger.Reposition();
         tray.ExitRequested += () => Win32Interop.PostQuitMessage(0);
@@ -137,7 +136,7 @@ internal static class Program
                     tray.PostToSta(() =>
                     {
                         if (settings.ShowCornerToast)
-                            pill.ShowToast("Beamed to Phone", $"{payload.FilePaths.Count} item(s) queued");
+                            tray.ShowWindowsNotification("Beamed to Phone", $"{payload.FilePaths.Count} item(s) sent via screen edge");
                     });
                 }
                 else if (payload.ImageBmpBytes is not null)
@@ -148,7 +147,7 @@ internal static class Program
                     tray.PostToSta(() =>
                     {
                         if (settings.ShowCornerToast)
-                            pill.ShowToast("Beamed Image", "Ready in Phone Pocket");
+                            tray.ShowWindowsNotification("Beamed Image", "Ready in your phone Pocket");
                     });
                 }
                 else if (!string.IsNullOrWhiteSpace(payload.Text))
@@ -158,13 +157,13 @@ internal static class Program
                     tray.PostToSta(() =>
                     {
                         if (settings.ShowCornerToast)
-                            pill.ShowToast("Beamed Text", "Ready in Phone Pocket");
+                            tray.ShowWindowsNotification("Beamed Text", "Ready in your phone Pocket");
                     });
                 }
             }
             catch (Exception ex)
             {
-                tray.PostToSta(() => pill.ShowToast("Beam Failed", ex.Message));
+                tray.PostToSta(() => tray.ShowWindowsNotification("Beam Failed", ex.Message));
             }
         }
 
@@ -181,28 +180,22 @@ internal static class Program
                 {
                     await pocketStore.AddOutboundFilesAsync(files, targets).ConfigureAwait(false);
                     await server.NotifyPocketUpdatedAsync().ConfigureAwait(false);
-                    if (settings.ShowCornerToast)
-                        pill.ShowToast("Clipboard Beamed", $"{files.Count} file(s) sent");
                 }
                 else if (bmpBytes is not null)
                 {
                     await pocketStore.AddOutboundStagedBytesAsync(
                         $"clipboard_{DateTime.Now:HHmmss}.bmp", bmpBytes, "image/bmp", targets).ConfigureAwait(false);
                     await server.NotifyPocketUpdatedAsync().ConfigureAwait(false);
-                    if (settings.ShowCornerToast)
-                        pill.ShowToast("Clipboard Beamed", "Screenshot sent to Phone");
                 }
                 else if (!string.IsNullOrWhiteSpace(text))
                 {
                     await pocketStore.AddOutboundTextAsync(text, targets).ConfigureAwait(false);
                     await server.NotifyPocketUpdatedAsync().ConfigureAwait(false);
-                    if (settings.ShowCornerToast)
-                        pill.ShowToast("Clipboard Beamed", "Text sent to Phone");
                 }
             }
             catch (Exception ex)
             {
-                pill.ShowToast("Clipboard Beam Failed", ex.Message);
+                tray.PostToSta(() => tray.ShowWindowsNotification("Clipboard Beam Failed", ex.Message));
             }
         }
 

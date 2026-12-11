@@ -57,6 +57,15 @@ public sealed partial class SecurityPage : Page
     private void HowToUseBtn_Click(object sender, RoutedEventArgs e) =>
         MainWindow.Instance?.OpenGuide(fromHelp: true);
 
+    private void OpenWebsiteBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(CrossBeamSettings.OfficialWebsiteUrl) { UseShellExecute = true });
+        }
+        catch { }
+    }
+
     private void OpenGitHubBtn_Click(object sender, RoutedEventArgs e)
     {
         try

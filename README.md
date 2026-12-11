@@ -1,84 +1,94 @@
 <div align="center">
 
-<img src="assets/icon-512.png" alt="CrossBeam Icon" width="96" height="96" />
+<img src="assets/icon-512.png" alt="CrossBeam Icon" width="104" height="104" />
 
 # CrossBeam
 
-**Zero-install PC ↔ Phone file & text portal for Windows 10/11 — drag anything to your screen edge to beam it to your phone.**
+**Drag anything to your Windows screen edge. Beam it straight to your phone.**  
+*Ultra-light local Wi-Fi portal for Windows 10/11 — zero cloud, zero phone app install, `0.0%` idle CPU.*
 
-[![Release](https://img.shields.io/badge/Version-1.0.0-38BDF8?style=flat-square)](#)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0A84FF?style=flat-square)](#)
-[![Runtime](https://img.shields.io/badge/.NET%2010-WinUI%203%20%2B%20Mica-38BDF8?style=flat-square)](#)
+[![Website](https://img.shields.io/badge/Website-Live%20Portal%20%26%20Demo-38BDF8?style=for-the-badge)](https://neel0012-r.github.io/CrossBeam/)
+[![Download](https://img.shields.io/badge/Download-CrossBeamSetup.exe-0EA5E9?style=for-the-badge)](https://github.com/neel0012-r/CrossBeam/releases/latest/download/CrossBeamSetup.exe)
+
+[![Version](https://img.shields.io/badge/Version-1.0.0-38BDF8?style=flat-square)](https://github.com/neel0012-r/CrossBeam/releases)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0A84FF?style=flat-square)](#install-windows-1011-x64)
+[![Runtime](https://img.shields.io/badge/.NET%2010-WinUI%203%20%2B%20Mica-38BDF8?style=flat-square)](#architecture)
 [![License](https://img.shields.io/badge/License-MIT-10E88A?style=flat-square)](LICENSE)
 
 </div>
 
 ---
 
-## Install (Windows 10/11 x64)
+## Live Website & Interactive Demo
 
-Download **`CrossBeamSetup.exe`** (`< 1 MB` online installer) from [GitHub Releases](https://github.com/neel0012-r/CrossBeam/releases):
+Explore CrossBeam visually, test the **interactive screen-edge drag simulator**, inspect real Windows & Phone screenshots, and view auto-synced release changelogs on the official site:
 
-1. Run `CrossBeamSetup.exe` — it fetches the latest verified release archive (`CrossBeam-win-x64.zip` + SHA-256) directly from GitHub Releases.
-2. Enables **Startup with Windows** by default (`0%` idle CPU listener), creates Desktop & Start Menu shortcuts, and launches CrossBeam.
-3. CrossBeam automatically checks for updates once per day (or manually from the sidebar / **Privacy & security** tab).
+> **Website:** **[https://neel0012-r.github.io/CrossBeam/](https://neel0012-r.github.io/CrossBeam/)** *(source in [`docs/index.html`](docs/index.html) — automatically synced with every GitHub Release & `build-release.ps1` run)*
 
 ---
 
-## Why CrossBeam?
+## Install (Windows 10/11 x64)
 
-Sending a photo, APK, ZIP, movie, or link between your Windows PC and phone shouldn't require messaging yourself on WhatsApp, installing bloated companion apps, or opening upload websites every time.
+Download **`CrossBeamSetup.exe`** (`~60 KB` slim online installer) from **[GitHub Releases](https://github.com/neel0012-r/CrossBeam/releases/latest)**:
 
-- **Two-Stage Screen-Edge Trigger:** Stays completely invisible at rest. Hold & drag any file, folder, image, or link near your screen edge (`Right` default, or `Left` / `Top`) to peek out a slim edge handle bar — glide onto it and the Win11-style drop pill expands smoothly.
-- **Pair Once for a Lifetime (Zero Phone App):** Scan the QR code on Home once in Chrome/Safari and **Add to Home Screen**. Uses a 256-bit cryptographic bond + `<pc-name>.local` mDNS + fixed port (`58921`) with a Raw IP fallback QR.
-- **Bidirectional Pocket & Clean Item Removal:** Phone UI (`All` / `From PC` / `Sent`) shows files and text in both directions, with 1-tap **Remove** controls on both PC and phone.
-- **0.0% Idle CPU & 0.0 MB UI RAM When Closed:**
-  - `CrossBeam.UI.exe` uses **WinUI 3 (`Microsoft.WindowsAppSDK 2.3.1`) + MicaBackdrop** with a clean Windows 11 Settings sidebar, and **exits completely (`0.0 MB`)** when closed.
-  - `CrossBeam.Worker.exe` is a headless `WinExe` (zero WinUI/XAML loaded) woken solely by Windows COM `IDropTarget` (`RegisterDragDrop`), `RegisterHotKey` (`Ctrl+Alt+B`), and async `TcpListener` sockets — trimming its working set when idle.
-- **All File Types & Multi-GB Streaming:** Supports every file format, auto-zips dropped folders, handles clipboard images/text, and streams multi-GB files in 64 KB chunks without buffering files in RAM.
-- **Up to 3 Bonded Devices:** Choose **Send to default phone**, **Send to all phones**, or **Ask every time on drop** directly on the Drop Pill.
+1. Run **`CrossBeamSetup.exe`** — downloads the verified release package (`CrossBeam-win-x64.zip` + SHA-256), sets up silent Windows startup (`0.0%` idle CPU), creates Desktop & Start Menu shortcuts, and launches CrossBeam.
+2. **Built-In Fast Delta Updates:** CrossBeam checks GitHub Releases once daily (or on manual click) and updates app binaries via **`CrossBeam-app.zip`** (`~1 MB` delta patch) without re-downloading the full runtime every time.
+
+---
+
+## Key Features
+
+- **Two-Stage Screen-Edge Portal:** Stays 100% invisible at rest (never blocks scrollbars, clicks, or Windows auto-hide taskbar). Hold & drag any real file, folder, image, or text near your active edge (`Right` default, or `Left` / `Top`) to glide out a slim peek bar — hover onto it to smoothly expand the glass **Drop Pill**, or pull back anytime to cancel and re-enter freely.
+- **Pair Once, Bonded Forever (No Phone App Required):** Scan the QR code on Home once in Chrome or Safari and **Add to Home Screen**. Uses a 256-bit cryptographic bond + `<pc-name>.local` mDNS + fixed port (`58921`) with an instant Direct Wi-Fi IP fallback QR.
+- **Bidirectional Pocket & Instant Sync:** Phone web portal (`All` / `From PC` / `Sent`) lets you send photos, camera captures, files, links, and OTPs in both directions, with one-tap **Remove** synced across PC & phone.
+- **Official Windows Notifications:** Sends clean native Windows notifications when beaming from the screen edge or receiving items from your phone (staying quiet during in-app sends).
+- **Split `0.0%` Idle CPU Engine & Session-Smart Window:**
+  - `CrossBeam.UI.exe` runs **WinUI 3 + MicaBackdrop** matching Windows 11 Settings, opens centered without vertical scrolling on Home, remembers your resized size across tray reopens until Windows restarts, and **exits completely (`0.0 MB` UI RAM)** when closed.
+  - `CrossBeam.Worker.exe` is a headless `WinExe` driven purely by OS hooks (`WH_MOUSE_LL`, COM `IDropTarget`, `RegisterHotKey` `Ctrl+Alt+B`, and async `TcpListener` sockets) with `0.0%` idle CPU.
+- **All File Types & Multi-GB Streaming:** Folders auto-zip cleanly, clipboard screenshots/text beam with `Ctrl+Alt+B`, and 4GB+ videos stream directly in 64 KB chunks without buffering in RAM.
+- **Up to 3 Bonded Devices:** Route drops to your **Default phone**, **All phones**, or **Ask every time on drop** right on the edge pill.
 
 ---
 
 ## Security & Privacy
 
-- **Zero Cloud / Zero Telemetry:** Strictly binds to private LAN / loopback interfaces with zero external web CDNs (GitHub is contacted solely for optional release update checks).
-- **DPAPI Secret Protection:** Bonded device records are encrypted at rest via Windows `CryptProtectData` (`CurrentUser` scope) in `%LocalAppData%\CrossBeam\bonds.dat`.
-- **Constant-Time Auth:** Every API, SSE, upload, and download call validates a 256-bit Bearer secret using `CryptographicOperations.FixedTimeEquals`.
-- **Path Traversal Defense:** `FilenameSanitizer` strips directory segments, reserved Windows device names (`CON`, `NUL`, `COM1`...), and guarantees all received files remain inside your configured download folder.
+- **Zero Cloud & Zero Tracking:** Strictly operates over your private LAN / Wi-Fi hotspot (`192.168.x.x` / `10.x.x.x` / `.local`). GitHub is contacted solely when checking or installing app updates.
+- **DPAPI Encrypted Credentials:** Bonded phone secrets are encrypted per Windows user via `CryptProtectData` (`CurrentUser` scope) in `%LocalAppData%\CrossBeam\bonds.dat`.
+- **Constant-Time Auth:** Every API, SSE stream, upload, and download endpoint verifies its 256-bit Bearer secret using `CryptographicOperations.FixedTimeEquals`.
+- **Path Traversal Protection:** `FilenameSanitizer` strips directory traversal segments and reserved Windows device names (`CON`, `NUL`, `COM1`...), keeping all received files strictly inside your download folder.
 
 ---
 
 ## Architecture
 
-| Project | Responsibility | Runtime Footprint |
+| Component | Responsibility | Runtime Footprint |
 |---|---|---|
-| `CrossBeam.Core` | Security, DPAPI bond store, `PocketStore`, QR encoder, `TcpListener` HTTP/SSE server, mDNS responder, Update checker, embedded PWA assets | Shared library |
-| `CrossBeam.Worker` | Headless `WinExe` tray icon, `WH_MOUSE_LL` drag-proximity handle + COM `IDropTarget` strip, smooth animated GDI+ layered drop pill, `Ctrl+Alt+B` hotkey, User-SID Named Pipe IPC | `0.0%` idle CPU, trimmed working set |
-| `CrossBeam.UI` | WinUI 3 + `MicaBackdrop` Windows 11 Settings-style desktop dashboard, first-run walkthrough & auto-updater | Exits completely (`0.0 MB` when closed) |
-| `installer/CrossBeamSetup.cs` | Standalone `< 1 MB` online GitHub Releases installer & uninstaller (`csc.exe` / WPF) | On-demand setup only |
-| `CrossBeam.Tests` | xUnit security, streaming HTTP, sanitizer, QR, edge geometry, update checker & IPC tests | Test suite |
+| `CrossBeam.Core` | Security, DPAPI bond store, `PocketStore`, QR encoder, `TcpListener` HTTP/SSE server, mDNS responder, update checker & embedded phone PWA | Shared library |
+| `CrossBeam.Worker` | Headless tray icon, native Windows notifications, `WH_MOUSE_LL` drag-proximity + COM `IDropTarget`, animated layered pill, `Ctrl+Alt+B` hotkey, User-SID Named Pipe IPC | `0.0%` idle CPU, trimmed working set |
+| `CrossBeam.UI` | WinUI 3 + `MicaBackdrop` Windows 11 Settings dashboard, built-in updater & session window persistence | Exits cleanly (`0.0 MB` on close) |
+| `installer/CrossBeamSetup.cs` | Slim dark-emerald online setup wizard (`csc.exe` / WPF) with SHA-256 verification | On-demand setup only |
+| `docs/index.html` | Interactive product site & live screen-edge simulator, auto-synced with GitHub Releases & `build-release.ps1` | Static GitHub Pages |
+| `CrossBeam.Tests` | xUnit tests for security, HTTP streaming, path sanitizer, QR, edge geometry, updates & IPC | Automated test suite |
 
 ---
 
 ## Build & Package Release
 
-Requires **.NET 10 SDK** and Windows 10/11 (x64):
+Requires **.NET 10 SDK** on Windows 10/11 (`x64`):
 
 ```powershell
-# Build entire solution
-dotnet build CrossBeam.sln -p:Platform=x64 -c Release
-
-# Run all automated tests
+# Run automated test suite
 dotnet test tests/CrossBeam.Tests/CrossBeam.Tests.csproj -p:Platform=x64 -c Release
 
-# Build CrossBeam-win-x64.zip + CrossBeam-win-x64.zip.sha256 + CrossBeamSetup.exe into .\publish\
+# Build release packages, delta patch, setup wizard, and sync docs/index.html + README.md
 .\build-release.ps1
 ```
 
-Upload `publish\CrossBeamSetup.exe`, `publish\CrossBeam-win-x64.zip`, and `publish\CrossBeam-win-x64.zip.sha256` to a GitHub Release tagged `v1.0.0`.
+This outputs ready-to-upload release artifacts into `.\publish\` (`CrossBeamSetup.exe`, `CrossBeam-app.zip`, `CrossBeam-app.zip.sha256`, `CrossBeam-win-x64.zip`, `CrossBeam-win-x64.zip.sha256`) and updates [`docs/release-manifest.json`](docs/release-manifest.json), [`docs/index.html`](docs/index.html), and [`README.md`](README.md).
 
-> **Firewall Note:** On first LAN use, click **Allow Firewall** on the Home tab (or **Allow in Windows Firewall** in Settings) so Windows permits incoming connections from your phone on port `58921`.
+> **GitHub Pages Setup:** In your GitHub repo go to **Settings → Pages → Build and deployment → Deploy from a branch (`main`, folder `/docs`)** to publish your live website at `https://neel0012-r.github.io/CrossBeam/`.
+
+> **Firewall Note:** On first LAN use, click **Allow Firewall** on Home (or **Allow in Windows Firewall** in Settings) so Windows permits phone traffic on local port `58921`.
 
 ---
 

@@ -133,18 +133,18 @@ namespace CrossBeam.Tools
 
                 if (rounded)
                 {
-                    float margin = Math.Max(0.5f, size * 0.02f);
+                    float margin = size <= 48 ? 0.5f : Math.Max(0.5f, size * 0.01f);
                     float box = size - margin * 2f;
                     float rad = size * 0.22f;
                     using (GraphicsPath path = CreateRoundedRect(margin, margin, box, box, rad))
-                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(255, 10, 12, 16)))
+                    using (SolidBrush bg = new SolidBrush(Color.FromArgb(255, 13, 19, 31)))
                     {
                         g.FillPath(bg, path);
                     }
-                    if (size >= 32)
+                    if (size >= 24)
                     {
                         using (GraphicsPath rimPath = CreateRoundedRect(margin + 0.5f, margin + 0.5f, box - 1f, box - 1f, rad))
-                        using (Pen rim = new Pen(Color.FromArgb(55, 255, 255, 255), Math.Max(1f, size / 256f)))
+                        using (Pen rim = new Pen(Color.FromArgb(88, 148, 163, 184), Math.Max(1f, size / 220f)))
                         {
                             g.DrawPath(rim, rimPath);
                         }
@@ -152,10 +152,10 @@ namespace CrossBeam.Tools
                 }
                 else
                 {
-                    g.Clear(Color.FromArgb(255, 10, 12, 16));
+                    g.Clear(Color.FromArgb(255, 13, 19, 31));
                 }
 
-                float glyphScale = rounded ? 0.62f : 0.64f;
+                float glyphScale = rounded ? (size <= 48 ? 0.77f : 0.73f) : 0.75f;
                 float gw = size * glyphScale;
                 float gx = (size - gw) / 2f;
                 float gy = (size - gw) / 2f;

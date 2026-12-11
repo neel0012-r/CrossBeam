@@ -19,6 +19,7 @@ internal sealed class TrayAndToastHost : IDisposable
     private readonly Win32Interop.WndProcDelegate _wndProc;
     private readonly nint _hwnd;
     private readonly nint _hIcon;
+    private readonly nint _hBalloonIcon;
     private readonly Queue<Action> _uiQueue = new();
     private readonly object _queueLock = new();
 
@@ -47,6 +48,7 @@ internal sealed class TrayAndToastHost : IDisposable
             0, 0, 0, 0, nint.Zero, nint.Zero, Win32Interop.GetModuleHandleW(null), nint.Zero);
 
         _hIcon = CreateBeamTrayIcon();
+        _hBalloonIcon = LoadAppNotificationIcon();
         var nid = new Win32Interop.NOTIFYICONDATAW
         {
             cbSize = (uint)Marshal.SizeOf<Win32Interop.NOTIFYICONDATAW>(),
@@ -58,6 +60,31 @@ internal sealed class TrayAndToastHost : IDisposable
             szTip = "CrossBeam"
         };
         Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_ADD, ref nid);
+    }
+
+    /// <summary>Displays an official Windows 10/11 notification via the Shell notification icon host.</summary>
+    public void ShowWindowsNotification(string title, string message)
+    {
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(message))
+            return;
+
+        string safeTitle = title.Length > 60 ? title[..60] : title;
+        string safeBody = message.Length > 240 ? message[..240] : message;
+        nint balloonIcon = _hBalloonIcon != nint.Zero ? _hBalloonIcon : _hIcon;
+
+        var nid = new Win32Interop.NOTIFYICONDATAW
+        {
+            cbSize = (uint)Marshal.SizeOf<Win32Interop.NOTIFYICONDATAW>(),
+            hWnd = _hwnd,
+            uID = 1,
+            uFlags = Win32Interop.NIF_INFO,
+            szTip = "CrossBeam",
+            szInfoTitle = safeTitle,
+            szInfo = safeBody,
+            dwInfoFlags = Win32Interop.NIIF_USER | Win32Interop.NIIF_LARGE_ICON | Win32Interop.NIIF_RESPECT_QUIET_TIME,
+            hBalloonIcon = balloonIcon
+        };
+        Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_MODIFY, ref nid);
     }
 
     public void SetHotkeyEnabled(bool enabled)
@@ -151,7 +178,25 @@ internal sealed class TrayAndToastHost : IDisposable
         Win32Interop.GetCursorPos(out var pt);
         Win32Interop.SetForegroundWindow(_hwnd);
         Win32Interop.TrackPopupMenu(menu, Win32Interop.TPM_RIGHTALIGN | Win32Interop.TPM_BOTTOMALIGN, pt.x, pt.y, 0, _hwnd, nint.Zero);
+        Win32Interop.PostMessageW(_hwnd, Win32Interop.WM_NULL, nint.Zero, nint.Zero);
         Win32Interop.DestroyMenu(menu);
+    }
+
+    private static nint LoadAppNotificationIcon()
+    {
+        try
+        {
+            string icoPath = Path.Combine(AppContext.BaseDirectory, "app.ico");
+            if (File.Exists(icoPath))
+            {
+                nint loaded = Win32Interop.LoadImageW(
+                    nint.Zero, icoPath, Win32Interop.IMAGE_ICON, 48, 48, Win32Interop.LR_LOADFROMFILE);
+                if (loaded != nint.Zero)
+                    return loaded;
+            }
+        }
+        catch { }
+        return nint.Zero;
     }
 
     private static nint CreateBeamTrayIcon()
@@ -227,6 +272,7 @@ internal sealed class TrayAndToastHost : IDisposable
             uID = 1
         };
         Win32Interop.Shell_NotifyIconW(Win32Interop.NIM_DELETE, ref nid);
+        if (_hBalloonIcon != nint.Zero) Win32Interop.DestroyIcon(_hBalloonIcon);
         if (_hIcon != nint.Zero) Win32Interop.DestroyIcon(_hIcon);
         if (_hwnd != nint.Zero) Win32Interop.DestroyWindow(_hwnd);
     }

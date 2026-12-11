@@ -10,8 +10,6 @@ namespace CrossBeam.Worker.Edge;
 internal sealed class NativeDropPillWindow : IDisposable
 {
     private const string PillClassName = "CrossBeamDropPillWindow";
-    private const string ToastClassName = "CrossBeamCornerToastWindow";
-    private const nint ToastTimerId = 101;
     private const nint AnimTimerId = 102;
 
     private enum PillStage
@@ -24,9 +22,7 @@ internal sealed class NativeDropPillWindow : IDisposable
 
     private static bool _classesRegistered;
     private readonly Win32Interop.WndProcDelegate _pillProc;
-    private readonly Win32Interop.WndProcDelegate _toastProc;
     private readonly nint _pillHwnd;
-    private readonly nint _toastHwnd;
     private readonly nint _fontFamily;
     private readonly nint _gpLogoBitmap;
 
@@ -48,8 +44,7 @@ internal sealed class NativeDropPillWindow : IDisposable
     public NativeDropPillWindow()
     {
         _pillProc = PillWndProc;
-        _toastProc = ToastWndProc;
-        EnsureClassesRegistered(_pillProc, _toastProc);
+        EnsureClassRegistered(_pillProc);
 
         Win32Interop.GdipCreateFontFamilyFromName("Segoe UI", nint.Zero, out _fontFamily);
         if (_fontFamily == nint.Zero)
@@ -63,11 +58,6 @@ internal sealed class NativeDropPillWindow : IDisposable
             Win32Interop.WS_EX_TOPMOST | Win32Interop.WS_EX_TOOLWINDOW | Win32Interop.WS_EX_LAYERED | Win32Interop.WS_EX_NOACTIVATE | Win32Interop.WS_EX_TRANSPARENT,
             PillClassName, "CrossBeamPill", Win32Interop.WS_POPUP,
             0, 0, 176, 128, nint.Zero, nint.Zero, hInst, nint.Zero);
-
-        _toastHwnd = Win32Interop.CreateWindowExW(
-            Win32Interop.WS_EX_TOPMOST | Win32Interop.WS_EX_TOOLWINDOW | Win32Interop.WS_EX_LAYERED | Win32Interop.WS_EX_NOACTIVATE | Win32Interop.WS_EX_TRANSPARENT,
-            ToastClassName, "CrossBeamToast", Win32Interop.WS_POPUP,
-            0, 0, 300, 62, nint.Zero, nint.Zero, hInst, nint.Zero);
     }
 
     public bool IsExpanded => _stage == PillStage.Expanded;
@@ -192,34 +182,6 @@ internal sealed class NativeDropPillWindow : IDisposable
         _stage = PillStage.Hidden;
         _hoveredSlot = -1;
         _currentPillRect = default;
-    }
-
-    public void ShowToast(string title, string subtitle)
-    {
-        var monitors = Win32Interop.GetMonitorWorkAreas();
-        var primary = monitors[0];
-        int w = 300, h = 62;
-        int x = primary.Right - w - 16;
-        int y = primary.Bottom - h - 16;
-
-        RenderLayeredGlass(_toastHwnd, x, y, w, h, 255, 12f, 0x38FFFFFFu, g =>
-        {
-            if (_gpLogoBitmap != nint.Zero)
-                Win32Interop.GdipDrawImageRectI(g, _gpLogoBitmap, 14, 19, 22, 22);
-            else
-            {
-                Win32Interop.GdipCreateSolidFill(0xFF38BDF8, out nint dotBrush);
-                Win32Interop.GdipFillEllipse(g, dotBrush, 18, 25, 10, 10);
-                Win32Interop.GdipDeleteBrush(dotBrush);
-            }
-
-            DrawText(g, title, 12f, bold: true, 0xFFF8FAFC, new Win32Interop.RectF(46, 11, w - 58, 20), center: false);
-            DrawText(g, subtitle, 10.5f, bold: false, 0xFF94A3B8, new Win32Interop.RectF(46, 31, w - 58, 20), center: false);
-        });
-
-        Win32Interop.ShowWindow(_toastHwnd, Win32Interop.SW_SHOWNOACTIVATE);
-        Win32Interop.KillTimer(_toastHwnd, ToastTimerId);
-        Win32Interop.SetTimer(_toastHwnd, ToastTimerId, 3000, nint.Zero);
     }
 
     private void StartAnimation(WorkAreaRect fromRect, WorkAreaRect toRect, double durationMs)
@@ -487,7 +449,7 @@ internal sealed class NativeDropPillWindow : IDisposable
         Win32Interop.ReleaseDC(nint.Zero, screenDc);
     }
 
-    private static void EnsureClassesRegistered(Win32Interop.WndProcDelegate pillProc, Win32Interop.WndProcDelegate toastProc)
+    private static void EnsureClassRegistered(Win32Interop.WndProcDelegate pillProc)
     {
         if (_classesRegistered) return;
         nint hInst = Win32Interop.GetModuleHandleW(null);
@@ -500,15 +462,6 @@ internal sealed class NativeDropPillWindow : IDisposable
             lpszClassName = PillClassName
         };
         Win32Interop.RegisterClassExW(ref wc1);
-
-        var wc2 = new Win32Interop.WNDCLASSEXW
-        {
-            cbSize = (uint)Marshal.SizeOf<Win32Interop.WNDCLASSEXW>(),
-            lpfnWndProc = toastProc,
-            hInstance = hInst,
-            lpszClassName = ToastClassName
-        };
-        Win32Interop.RegisterClassExW(ref wc2);
         _classesRegistered = true;
     }
 
@@ -550,25 +503,11 @@ internal sealed class NativeDropPillWindow : IDisposable
         return Win32Interop.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
-    private nint ToastWndProc(nint hWnd, uint msg, nint wParam, nint lParam)
-    {
-        if (msg == Win32Interop.WM_TIMER && wParam == ToastTimerId)
-        {
-            Win32Interop.KillTimer(hWnd, ToastTimerId);
-            Win32Interop.ShowWindow(hWnd, Win32Interop.SW_HIDE);
-            Win32Interop.TrimWorkingSet();
-            return nint.Zero;
-        }
-        return Win32Interop.DefWindowProcW(hWnd, msg, wParam, lParam);
-    }
-
     public void Dispose()
     {
         Win32Interop.KillTimer(_pillHwnd, AnimTimerId);
-        Win32Interop.KillTimer(_toastHwnd, ToastTimerId);
         if (_gpLogoBitmap != nint.Zero) Win32Interop.GdipDisposeImage(_gpLogoBitmap);
         if (_fontFamily != nint.Zero) Win32Interop.GdipDeleteFontFamily(_fontFamily);
         if (_pillHwnd != nint.Zero) Win32Interop.DestroyWindow(_pillHwnd);
-        if (_toastHwnd != nint.Zero) Win32Interop.DestroyWindow(_toastHwnd);
     }
 }

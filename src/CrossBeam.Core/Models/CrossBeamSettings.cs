@@ -21,6 +21,7 @@ public sealed class CrossBeamSettings
 {
     public const string AppVersion = "1.0.0";
     public const string DefaultGitHubRepo = "neel0012-r/CrossBeam";
+    public const string OfficialWebsiteUrl = "https://neel0012-r.github.io/CrossBeam/";
 
     public EdgeSide Edge { get; set; } = EdgeSide.Right;
     public int EdgeOffsetPercent { get; set; } = 28;

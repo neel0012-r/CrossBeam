@@ -93,7 +93,7 @@
                     <ToggleSwitch x:Name="TrimRamSwitch" Header="Trim idle background memory automatically" Toggled="OnSettingChanged" />
                     <ToggleSwitch x:Name="HotkeySwitch" Header="Quick-send clipboard shortcut (Ctrl + Alt + B)" Toggled="OnSettingChanged" />
                     <ToggleSwitch x:Name="AutoCopySwitch" Header="Auto-copy text received from phone to PC clipboard" Toggled="OnSettingChanged" />
-                    <ToggleSwitch x:Name="ToastSwitch" Header="Show subtle corner toast when items arrive" Toggled="OnSettingChanged" />
+                    <ToggleSwitch x:Name="ToastSwitch" Header="Show official Windows notifications for edge drops &amp; receives" Toggled="OnSettingChanged" />
                 </StackPanel>
             </Border>
 

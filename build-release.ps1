@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$DotnetPath = "C:\Users\Admin\AppData\Local\Microsoft\dotnet\dotnet.exe",
     [string]$CscPath = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe",
     [string]$Configuration = "Release"
@@ -16,6 +16,12 @@ $PatchZipPath = Join-Path $PublishRoot "CrossBeam-app.zip"
 $PatchShaPath = Join-Path $PublishRoot "CrossBeam-app.zip.sha256"
 $SetupExe = Join-Path $PublishRoot "CrossBeamSetup.exe"
 $RuntimeId = "net10.0-wasdk2.3.1"
+
+# Read authoritative app version from CrossBeamSettings.cs
+$SettingsCs = Get-Content -Raw (Join-Path $Root "src\CrossBeam.Core\Models\CrossBeamSettings.cs")
+$AppVersion = "1.0.0"
+if ($SettingsCs -match 'AppVersion\s*=\s*"([^"]+)"') { $AppVersion = $Matches[1] }
+$ReleaseTag = "v$AppVersion"
 
 Write-Host "==> Cleaning previous publish output..." -ForegroundColor Cyan
 foreach ($dir in @($WorkerStage, $PatchStage, $AppStage)) {
@@ -101,6 +107,50 @@ if ($LASTEXITCODE -ne 0) { throw "Setup compiler failed." }
 
 Remove-Item -Recurse -Force $WorkerStage -ErrorAction SilentlyContinue
 Remove-Item -Recurse -Force $PatchStage -ErrorAction SilentlyContinue
+
+# Sync version & artifact sizes into docs/release-manifest.json, docs/index.html, and README.md
+$DocsDir = Join-Path $Root "docs"
+$ManifestPath = Join-Path $DocsDir "release-manifest.json"
+$WebsiteHtml = Join-Path $DocsDir "index.html"
+$ReadmePath = Join-Path $Root "README.md"
+
+$setupBytes = (Get-Item $SetupExe).Length
+$patchBytes = (Get-Item $PatchZipPath).Length
+$zipBytes = (Get-Item $FullZipPath).Length
+$nowIso = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+
+if (Test-Path $DocsDir) {
+    $manifestObj = [ordered]@{
+        version = $AppVersion
+        tag = $ReleaseTag
+        title = "CrossBeam $ReleaseTag"
+        publishedAt = $nowIso
+        setupBytes = $setupBytes
+        patchBytes = $patchBytes
+        zipBytes = $zipBytes
+        zipSha256 = $fullHash
+        patchSha256 = $patchHash
+    }
+    $manifestJson = $manifestObj | ConvertTo-Json -Depth 4
+    [System.IO.File]::WriteAllText($ManifestPath, $manifestJson + "`n", (New-Object System.Text.UTF8Encoding($false)))
+
+    if (Test-Path $WebsiteHtml) {
+        $html = [System.IO.File]::ReadAllText($WebsiteHtml, [System.Text.Encoding]::UTF8)
+        $html = [regex]::Replace($html, "(tag_name:\s*')v[^']+(')", "`${1}$ReleaseTag`${2}")
+        $html = [regex]::Replace($html, "(name:\s*'CrossBeam\s+)v[^\s—']+", "`${1}$ReleaseTag")
+        $html = [regex]::Replace($html, "(published_at:\s*')[^']+(')", "`${1}$nowIso`${2}")
+        $html = [regex]::Replace($html, "(\{\s*name:\s*'CrossBeamSetup\.exe',\s*size:\s*)\d+", "`${1}$setupBytes")
+        $html = [regex]::Replace($html, "(\{\s*name:\s*'CrossBeam-app\.zip',\s*size:\s*)\d+", "`${1}$patchBytes")
+        $html = [regex]::Replace($html, "(\{\s*name:\s*'CrossBeam-win-x64\.zip',\s*size:\s*)\d+", "`${1}$zipBytes")
+        [System.IO.File]::WriteAllText($WebsiteHtml, $html, (New-Object System.Text.UTF8Encoding($false)))
+    }
+}
+
+if (Test-Path $ReadmePath) {
+    $readme = [System.IO.File]::ReadAllText($ReadmePath, [System.Text.Encoding]::UTF8)
+    $readme = [regex]::Replace($readme, "Version-[0-9]+\.[0-9]+\.[0-9]+-38BDF8", "Version-$AppVersion-38BDF8")
+    [System.IO.File]::WriteAllText($ReadmePath, $readme, (New-Object System.Text.UTF8Encoding($false)))
+}
 
 Write-Host ""
 Write-Host "Release artifacts ready in ${PublishRoot}:" -ForegroundColor Green

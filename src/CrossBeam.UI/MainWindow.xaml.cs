@@ -420,6 +420,7 @@ public sealed partial class MainWindow : Window
         if (_showingWhatsNew)
         {
             GuideDotsPanel.Visibility = Visibility.Collapsed;
+            GuideWebsiteBtn.Visibility = Visibility.Visible;
             GuideBackBtn.Visibility = Visibility.Collapsed;
             GuideSkipBtn.Content = "Check updates";
 
@@ -445,12 +446,12 @@ public sealed partial class MainWindow : Window
                 GuideTitleText.Text = $"What's new in v{CrossBeamSettings.AppVersion}";
                 GuideSubtitleText.Text = "Current installed release notes";
                 GuideStepBadge.Text = $"v{CrossBeamSettings.AppVersion}";
-                GuideLeadText.Text = "Highlights in CrossBeam v1.0.0:";
+                GuideLeadText.Text = $"Highlights in CrossBeam v{CrossBeamSettings.AppVersion}:";
                 RenderBullets([
-                    "Two-stage screen edge trigger: slim edge bar peeks first while dragging, then smoothly expands on hover.",
-                    "Bidirectional phone pocket (All | From PC | Sent) with clean mobile UI and per-item Remove on PC & phone.",
-                    "Custom app icon across desktop, system tray, shortcuts, and phone Home Screen.",
-                    "Built-in daily GitHub update checker with one-click online installer & Windows startup."
+                    "Two-stage screen edge portal: drag near edge to peek, hover to expand, or pull back & re-enter effortlessly.",
+                    "Official Windows notifications for edge drops & phone receives (silent when sending inside the app).",
+                    "Bidirectional phone web portal (All | From PC | Sent) with DPAPI encryption and per-item Remove sync.",
+                    "Session-smart window sizing (0 MB UI RAM when closed, 0% idle CPU listener) & ~1 MB delta GitHub updates."
                 ]);
                 GuideNextBtn.Content = "Done";
             }
@@ -458,6 +459,7 @@ public sealed partial class MainWindow : Window
         }
 
         GuideDotsPanel.Visibility = Visibility.Visible;
+        GuideWebsiteBtn.Visibility = Visibility.Collapsed;
         GuideBackBtn.Visibility = Visibility.Visible;
 
         var step = GuideSteps[_guideIndex];
@@ -512,6 +514,9 @@ public sealed partial class MainWindow : Window
             GuideBulletsPanel.Children.Add(row);
         }
     }
+
+    private void GuideWebsiteBtn_Click(object sender, RoutedEventArgs e) =>
+        OpenUrl(CrossBeamSettings.OfficialWebsiteUrl);
 
     private void GuideBackBtn_Click(object sender, RoutedEventArgs e)
     {

@@ -25,6 +25,7 @@ internal static class Win32Interop
     public const byte AC_SRC_OVER = 0x00;
     public const byte AC_SRC_ALPHA = 0x01;
 
+    public const uint WM_NULL = 0x0000;
     public const uint WM_DESTROY = 0x0002;
     public const uint WM_PAINT = 0x000F;
     public const uint WM_ERASEBKGND = 0x0014;
@@ -56,9 +57,21 @@ internal static class Win32Interop
     public const uint NIM_ADD = 0x00000000;
     public const uint NIM_MODIFY = 0x00000001;
     public const uint NIM_DELETE = 0x00000002;
+    public const uint NIM_SETVERSION = 0x00000004;
+    public const uint NOTIFYICON_VERSION_4 = 4;
     public const uint NIF_MESSAGE = 0x00000001;
     public const uint NIF_ICON = 0x00000002;
     public const uint NIF_TIP = 0x00000004;
+    public const uint NIF_INFO = 0x00000010;
+    public const uint NIIF_NONE = 0x00000000;
+    public const uint NIIF_INFO = 0x00000001;
+    public const uint NIIF_USER = 0x00000004;
+    public const uint NIIF_NOSOUND = 0x00000010;
+    public const uint NIIF_LARGE_ICON = 0x00000020;
+    public const uint NIIF_RESPECT_QUIET_TIME = 0x00000080;
+
+    public const uint ABM_GETSTATE = 0x00000004;
+    public const int ABS_AUTOHIDE = 0x00000001;
 
     public const uint MF_STRING = 0x0000;
     public const uint MF_SEPARATOR = 0x0800;
@@ -170,6 +183,27 @@ internal static class Win32Interop
         public nint hIcon;
         [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)]
         public string szTip;
+        public uint dwState;
+        public uint dwStateMask;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+        public string szInfo;
+        public uint uTimeoutOrVersion;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)]
+        public string szInfoTitle;
+        public uint dwInfoFlags;
+        public Guid guidItem;
+        public nint hBalloonIcon;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct APPBARDATA
+    {
+        public uint cbSize;
+        public nint hWnd;
+        public uint uCallbackMessage;
+        public uint uEdge;
+        public RECT rc;
+        public nint lParam;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -493,6 +527,9 @@ internal static class Win32Interop
     public static extern int DwmExtendFrameIntoClientArea(nint hwnd, ref MARGINS margins);
 
     // Shell32 & Ole32
+    [DllImport("shell32.dll")]
+    public static extern nuint SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool Shell_NotifyIconW(uint dwMessage, ref NOTIFYICONDATAW lpData);
@@ -618,6 +655,20 @@ internal static class Win32Interop
         }, nint.Zero);
 
         return list.Count > 0 ? list : [new WorkAreaRect(0, 0, 1920, 1040)];
+    }
+
+    public static bool IsTaskbarAutoHideEnabled()
+    {
+        try
+        {
+            var abd = new APPBARDATA { cbSize = (uint)Marshal.SizeOf<APPBARDATA>() };
+            nuint state = SHAppBarMessage(ABM_GETSTATE, ref abd);
+            return ((int)state & ABS_AUTOHIDE) != 0;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static void TrimWorkingSet()
