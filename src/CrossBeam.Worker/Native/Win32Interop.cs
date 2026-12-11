@@ -26,6 +26,7 @@ internal static class Win32Interop
     public const byte AC_SRC_ALPHA = 0x01;
 
     public const uint WM_DESTROY = 0x0002;
+    public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_COMMAND = 0x0111;
     public const uint WM_TIMER = 0x0113;
     public const uint WM_DISPLAYCHANGE = 0x007E;
@@ -39,6 +40,9 @@ internal static class Win32Interop
     public const uint WM_APP = 0x8000;
 
     public const int WH_MOUSE_LL = 14;
+    public const int VK_LBUTTON = 0x01;
+    public const int GUI_INMOVESIZE = 0x0002;
+    public const int IDC_ARROW = 32512;
     public const uint IMAGE_ICON = 1;
     public const uint LR_LOADFROMFILE = 0x0010;
 
@@ -80,6 +84,20 @@ internal static class Win32Interop
         public uint flags;
         public uint time;
         public nuint dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GUITHREADINFO
+    {
+        public int cbSize;
+        public int flags;
+        public nint hwndActive;
+        public nint hwndFocus;
+        public nint hwndCapture;
+        public nint hwndMenuOwner;
+        public nint hwndMoveSize;
+        public nint hwndCaret;
+        public RECT rcCaret;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -374,6 +392,19 @@ internal static class Win32Interop
 
     [DllImport("user32.dll")]
     public static extern nint CallNextHookEx(nint hhk, int nCode, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    public static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetGUIThreadInfo(uint idThread, ref GUITHREADINFO lpgui);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern nint LoadCursorW(nint hInstance, nint lpCursorName);
+
+    [DllImport("user32.dll")]
+    public static extern nint SetCursor(nint hCursor);
 
     [DllImport("user32.dll")]
     public static extern nint GetDC(nint hWnd);

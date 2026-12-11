@@ -115,8 +115,9 @@ public sealed partial class MainWindow : Window
         {
             _pollTimer.Stop();
             WorkerClient.Instance.StateUpdated -= OnStateUpdated;
-            // Exit completely when window closes -> 0.0 MB WinUI 3 UI RAM.
-            Environment.Exit(0);
+            SystemBackdrop = null;
+            // Exit cleanly on the next dispatcher tick so WinUI 3 finishes tearing down DWM/COM with zero freeze.
+            DispatcherQueue.TryEnqueue(() => Application.Current.Exit());
         };
 
         NavView.SelectedItem = NavView.MenuItems[0];
