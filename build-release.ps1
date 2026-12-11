@@ -68,6 +68,7 @@ $CscArgs = @(
     "/r:System.IO.Compression.dll",
     "/r:System.IO.Compression.FileSystem.dll",
     "/r:System.Web.Extensions.dll",
+    "/r:System.Windows.Forms.dll",
     "/r:System.Xaml.dll",
     "/r:$(Join-Path $WpfDir 'WindowsBase.dll')",
     "/r:$(Join-Path $WpfDir 'PresentationCore.dll')",
