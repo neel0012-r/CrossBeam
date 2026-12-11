@@ -21,24 +21,38 @@ public sealed partial class SecurityPage : Page
             return;
 
         CheckUpdatesBtn.IsEnabled = false;
+        InstallUpdateBtn.Visibility = Visibility.Collapsed;
         UpdateStatusText.Text = "Checking GitHub Releases...";
         try
         {
             var res = await MainWindow.Instance.RunUpdateCheckAsync(manual: true);
             if (res.Success && res.UpdateAvailable)
-                UpdateStatusText.Text = $"v{res.LatestVersion} is ready to install — click Download & Install above.";
+            {
+                UpdateStatusText.Text = $"CrossBeam v{res.LatestVersion} is available.";
+                InstallUpdateBtn.Content = $"Update to v{res.LatestVersion}";
+                InstallUpdateBtn.Visibility = Visibility.Visible;
+            }
             else if (res.Success)
-                UpdateStatusText.Text = $"You are running the latest version (v{CrossBeamSettings.AppVersion}).";
+            {
+                UpdateStatusText.Text = $"You are up to date (v{CrossBeamSettings.AppVersion}).";
+            }
             else if (res.ErrorMessage?.Contains("404", StringComparison.OrdinalIgnoreCase) == true)
+            {
                 UpdateStatusText.Text = $"v{CrossBeamSettings.AppVersion} — no newer GitHub release found yet.";
+            }
             else
+            {
                 UpdateStatusText.Text = "Could not reach GitHub right now. Check your internet connection.";
+            }
         }
         finally
         {
             CheckUpdatesBtn.IsEnabled = true;
         }
     }
+
+    private void InstallUpdateBtn_Click(object sender, RoutedEventArgs e) =>
+        MainWindow.Instance?.InstallUpdateBtn_Click(sender, e);
 
     private void HowToUseBtn_Click(object sender, RoutedEventArgs e) =>
         MainWindow.Instance?.OpenGuide(fromHelp: true);

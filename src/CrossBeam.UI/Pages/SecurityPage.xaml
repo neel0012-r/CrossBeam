@@ -18,7 +18,8 @@
                         <TextBlock x:Name="UpdateStatusText" Text="Automatically checks GitHub Releases once per day for updates." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                        <Button x:Name="CheckUpdatesBtn" Content="Check for updates" Style="{ThemeResource AccentButtonStyle}" Click="CheckUpdatesBtn_Click" />
+                        <Button x:Name="InstallUpdateBtn" Content="Update now" Visibility="Collapsed" Style="{ThemeResource AccentButtonStyle}" Click="InstallUpdateBtn_Click" />
+                        <Button x:Name="CheckUpdatesBtn" Content="Check for updates" Click="CheckUpdatesBtn_Click" />
                         <Button Content="How to use" Click="HowToUseBtn_Click" />
                     </StackPanel>
                 </Grid>

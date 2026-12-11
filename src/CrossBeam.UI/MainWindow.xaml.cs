@@ -217,52 +217,41 @@ public sealed partial class MainWindow : Window
         {
             if (result.Success && result.UpdateAvailable)
             {
-                SidebarUpdateText.Text = $"v{result.LatestVersion} ready!";
-                UpdateInfoBar.Title = $"CrossBeam v{result.LatestVersion} is available";
-                UpdateInfoBar.Message = $"You are on v{CrossBeamSettings.AppVersion}. Install the latest GitHub release in one click.";
-                UpdateInfoBar.Severity = InfoBarSeverity.Informational;
-                UpdateInfoBar.IsOpen = true;
+                SidebarUpdateText.Text = $"v{result.LatestVersion} available";
+                SidebarUpdateText.Foreground = new SolidColorBrush(Color.FromArgb(255, 52, 211, 153));
+                SidebarUpdateNowBtn.Content = $"Update to v{result.LatestVersion}";
+                SidebarUpdateNowBtn.Visibility = Visibility.Visible;
             }
             else if (result.Success)
             {
+                SidebarUpdateNowBtn.Visibility = Visibility.Collapsed;
+                SidebarUpdateText.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
                 SidebarUpdateText.Text = "Up to date";
-                if (manual)
-                {
-                    UpdateInfoBar.Title = $"You are up to date (v{CrossBeamSettings.AppVersion})";
-                    UpdateInfoBar.Message = "CrossBeam is running the latest GitHub release.";
-                    UpdateInfoBar.Severity = InfoBarSeverity.Success;
-                    UpdateInfoBar.IsOpen = true;
-                }
             }
             else
             {
+                SidebarUpdateNowBtn.Visibility = Visibility.Collapsed;
+                SidebarUpdateText.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
                 SidebarUpdateText.Text = manual ? "Check again later" : "Check for updates";
-                if (manual)
-                {
-                    bool noReleaseYet = result.ErrorMessage?.Contains("404", StringComparison.OrdinalIgnoreCase) == true;
-                    UpdateInfoBar.Title = noReleaseYet ? $"CrossBeam v{CrossBeamSettings.AppVersion}" : "Could not check GitHub updates";
-                    UpdateInfoBar.Message = noReleaseYet
-                        ? "No newer release has been published on GitHub yet."
-                        : "Check your internet connection and try again.";
-                    UpdateInfoBar.Severity = InfoBarSeverity.Informational;
-                    UpdateInfoBar.IsOpen = true;
-                }
             }
         });
 
         return result;
     }
 
-    private async void InstallUpdateBtn_Click(object sender, RoutedEventArgs e)
+    public async void InstallUpdateBtn_Click(object sender, RoutedEventArgs e)
     {
-        var url = _latestUpdateResult?.InstallerDownloadUrl;
+        if (_latestUpdateResult is not { Success: true, UpdateAvailable: true })
+            return;
+
+        var url = _latestUpdateResult.InstallerDownloadUrl;
         if (string.IsNullOrWhiteSpace(url))
             return;
 
         if (url.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
         {
-            InstallUpdateBtn.IsEnabled = false;
-            InstallUpdateBtn.Content = "Downloading...";
+            SidebarUpdateNowBtn.IsEnabled = false;
+            SidebarUpdateNowBtn.Content = "Updating...";
             try
             {
                 string setupPath = Path.Combine(Path.GetTempPath(), $"CrossBeamSetup-{Guid.NewGuid():N}.exe");
@@ -277,22 +266,12 @@ public sealed partial class MainWindow : Window
             }
             catch
             {
-                InstallUpdateBtn.IsEnabled = true;
-                InstallUpdateBtn.Content = "Download & Install";
+                SidebarUpdateNowBtn.IsEnabled = true;
+                SidebarUpdateNowBtn.Content = $"Update to v{_latestUpdateResult.LatestVersion}";
             }
         }
 
-        OpenUrl(_latestUpdateResult?.ReleaseUrl ?? $"https://github.com/{CrossBeamSettings.DefaultGitHubRepo}/releases");
-    }
-
-    private void ViewReleaseBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (!string.IsNullOrWhiteSpace(_latestUpdateResult?.ReleaseNotes))
-        {
-            OpenWhatsNew();
-            return;
-        }
-        OpenUrl(_latestUpdateResult?.ReleaseUrl ?? $"https://github.com/{CrossBeamSettings.DefaultGitHubRepo}/releases");
+        OpenUrl(_latestUpdateResult.ReleaseUrl ?? $"https://github.com/{CrossBeamSettings.DefaultGitHubRepo}/releases");
     }
 
     private static void OpenUrl(string url)
