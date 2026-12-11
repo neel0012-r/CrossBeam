@@ -407,6 +407,9 @@ internal static class Win32Interop
     public static extern nint SetCursor(nint hCursor);
 
     [DllImport("user32.dll")]
+    public static extern uint GetDpiForWindow(nint hwnd);
+
+    [DllImport("user32.dll")]
     public static extern nint GetDC(nint hWnd);
 
     [DllImport("user32.dll")]

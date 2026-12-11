@@ -43,7 +43,10 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
     private bool _triggerArmed;
     private bool _inOleDrag;
     private bool _pillExpanded;
-    private long _dragEnterTick;
+    private double _dpiScale = 1.0;
+
+    private int ApproachPx => (int)Math.Round(152 * _dpiScale); // ~4 cm from edge
+    private int ExpandPx => (int)Math.Round(36 * _dpiScale);    // near/on the slim bar
 
     private bool _leftDown;
     private bool _ignoreThisDrag;
@@ -94,6 +97,9 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         _triggerRect = MonitorEdgeLocator.ComputeTriggerRect(
             monitors, settings.Edge, settings.EdgeOffsetPercent, settings.ZoneLengthPercent, thicknessPx: 8);
 
+        uint dpi = Win32Interop.GetDpiForWindow(_hwnd);
+        _dpiScale = dpi >= 96 ? Math.Clamp(dpi / 96.0, 1.0, 3.0) : 1.0;
+
         // Stay completely hidden at rest -> zero blocked clicks and zero dead edge zones.
         DisarmAndHideAll(smoothPill: false);
     }
@@ -107,12 +113,11 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         }
 
         _inOleDrag = true;
-        _dragEnterTick = Environment.TickCount64;
         var settings = _settingsProvider();
         var devices = _devicesProvider();
 
         int dist = DistanceFromActiveEdge(pt);
-        if (dist <= 16)
+        if (dist <= ExpandPx)
         {
             _pillExpanded = true;
             _pill.ExpandToPill(_triggerRect, _monitorRect, settings.Edge, settings.DeliveryMode, devices, _currentHint);
@@ -123,7 +128,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             _pill.ShowEdgeHandle(_triggerRect, _monitorRect, settings.Edge);
         }
 
-        // Cover approach strip + expanded target pill so gliding smoothly onto the pill stays inside the same OLE drag session.
+        // Cover 4cm approach strip + expanded target pill so moving between them stays inside the same OLE drag session.
         var approach = ComputeApproachStripRect();
         var targetPill = _pill.ComputeTargetPillRect(_triggerRect, _monitorRect, settings.Edge, settings.DeliveryMode, devices);
         int unionL = Math.Min(approach.Left, targetPill.Left);
@@ -145,7 +150,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         if (_inOleDrag && !_pillExpanded)
         {
             int dist = DistanceFromActiveEdge(pt);
-            if (dist <= 24 || (Environment.TickCount64 - _dragEnterTick) >= 140)
+            if (dist <= ExpandPx)
             {
                 _pillExpanded = true;
                 var settings = _settingsProvider();
@@ -190,7 +195,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         return 0;
     }
 
-    private WorkAreaRect ComputeApproachStripRect() => ComputeExactStrip(36);
+    private WorkAreaRect ComputeApproachStripRect() => ComputeExactStrip(ApproachPx);
 
     private WorkAreaRect ComputeExactStrip(int depthPx)
     {
@@ -423,8 +428,8 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
     private bool IsNearApproachZone(Win32Interop.POINT pt)
     {
-        const int prox = 42;
-        const int spanPad = 80;
+        int prox = ApproachPx + (int)Math.Round(12 * _dpiScale);
+        int spanPad = (int)Math.Round(90 * _dpiScale);
         return _activeSide switch
         {
             EdgeSide.Top => pt.y <= _monitorRect.Top + prox &&
@@ -468,9 +473,9 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             if (IsMovingOrResizingWindow() || (Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) == 0)
                 return nint.Zero;
 
-            // Arm ONLY the invisible OLE IDropTarget strip; the pill stays hidden unless DragEnter confirms an actual item!
+            // Arm ONLY the invisible OLE IDropTarget strip (~4 cm); the slim bar appears only if DragEnter confirms a real item!
             _triggerArmed = true;
-            var strip = ComputeExactStrip(36);
+            var strip = ComputeExactStrip(ApproachPx);
             Win32Interop.SetWindowPos(
                 _hwnd, Win32Interop.HWND_TOPMOST,
                 strip.Left, strip.Top, strip.Width, strip.Height,
