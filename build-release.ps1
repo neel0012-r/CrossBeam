@@ -137,7 +137,6 @@ if (Test-Path $DocsDir) {
     if (Test-Path $WebsiteHtml) {
         $html = [System.IO.File]::ReadAllText($WebsiteHtml, [System.Text.Encoding]::UTF8)
         $html = [regex]::Replace($html, "(tag_name:\s*')v[^']+(')", "`${1}$ReleaseTag`${2}")
-        $html = [regex]::Replace($html, "(name:\s*'CrossBeam\s+)v[^\s—']+", "`${1}$ReleaseTag")
         $html = [regex]::Replace($html, "(published_at:\s*')[^']+(')", "`${1}$nowIso`${2}")
         $html = [regex]::Replace($html, "(\{\s*name:\s*'CrossBeamSetup\.exe',\s*size:\s*)\d+", "`${1}$setupBytes")
         $html = [regex]::Replace($html, "(\{\s*name:\s*'CrossBeam-app\.zip',\s*size:\s*)\d+", "`${1}$patchBytes")

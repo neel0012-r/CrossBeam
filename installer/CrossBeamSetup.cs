@@ -24,8 +24,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("CrossBeam Setup")]
 [assembly: AssemblyProduct("CrossBeam")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 namespace CrossBeam.Installer
 {
@@ -220,23 +220,14 @@ namespace CrossBeam.Installer
             [DllImport("dwmapi.dll")]
             public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
 
-            public static bool TryEnableWin11DarkTitlebar(IntPtr hwnd)
+            public static void TryEnableWin11RoundedCorners(IntPtr hwnd)
             {
                 try
                 {
-                    int dark = 1;
-                    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, ref dark, sizeof(int));
-
                     int round = 2; /* DWMWCP_ROUND */
                     DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, ref round, sizeof(int));
-
-                    int mica = 2; /* DWMSBT_MAINWINDOW */
-                    return DwmSetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, ref mica, sizeof(int)) == 0;
                 }
-                catch
-                {
-                    return false;
-                }
+                catch { }
             }
         }
 
@@ -247,9 +238,9 @@ namespace CrossBeam.Installer
             private readonly bool _autoUpdate;
 
             private BitmapSource _appIconSource;
-            private Border _windowSurface;
             private TextBlock _versionPill;
             private TextBlock _headingText;
+            private TextBlock _introText;
 
             private StackPanel _optionsPage;
             private StackPanel _progressPage;
@@ -282,14 +273,14 @@ namespace CrossBeam.Installer
                 _autoUpdate = autoUpdate;
                 _installedDir = GetDefaultInstallDir();
 
-                Title = "CrossBeam Setup";
-                Width = 462;
-                SizeToContent = SizeToContent.Height;
+                Title = "CrossBeam - Setup Wizard";
+                Width = 532;
+                Height = 382;
                 WindowStartupLocation = WindowStartupLocation.CenterScreen;
                 WindowStyle = WindowStyle.SingleBorderWindow;
                 ResizeMode = ResizeMode.CanMinimize;
                 AllowsTransparency = false;
-                Background = Hex("#FF1C2028");
+                Background = Brushes.White;
 
                 try
                 {
@@ -304,7 +295,7 @@ namespace CrossBeam.Installer
                 }
                 catch { }
 
-                BuildFluentMicaUi();
+                BuildClassicWizardUi();
                 SourceInitialized += OnSourceInitialized;
                 Loaded += OnLoaded;
             }
@@ -312,7 +303,7 @@ namespace CrossBeam.Installer
             private void OnSourceInitialized(object sender, EventArgs e)
             {
                 IntPtr hwnd = new WindowInteropHelper(this).Handle;
-                DwmNative.TryEnableWin11DarkTitlebar(hwnd);
+                DwmNative.TryEnableWin11RoundedCorners(hwnd);
             }
 
             private static Brush Hex(string hex)
@@ -320,8 +311,13 @@ namespace CrossBeam.Installer
                 return (SolidColorBrush)(new BrushConverter().ConvertFrom(hex));
             }
 
-            private static Style CreateFluentButtonStyle(string bg, string hoverBg, string fg, string borderHex, double radius)
+            private static Style CreateWizardButtonStyle(bool primary)
             {
+                string bg = primary ? "#FF2B27F5" : "#FFF3F4F6";
+                string hoverBg = primary ? "#FF1E1BD8" : "#FFE5E7EB";
+                string fg = primary ? "#FFFFFFFF" : "#FF111827";
+                string borderHex = primary ? "#FF2B27F5" : "#FFD1D5DB";
+
                 Style st = new Style(typeof(Button));
                 ControlTemplate tpl = new ControlTemplate(typeof(Button));
 
@@ -330,7 +326,7 @@ namespace CrossBeam.Installer
                 border.SetValue(Border.BackgroundProperty, Hex(bg));
                 border.SetValue(Border.BorderBrushProperty, Hex(borderHex));
                 border.SetValue(Border.BorderThicknessProperty, new Thickness(1));
-                border.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
+                border.SetValue(Border.CornerRadiusProperty, new CornerRadius(4));
                 border.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Button.PaddingProperty));
 
                 FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
@@ -345,7 +341,7 @@ namespace CrossBeam.Installer
                 tpl.Triggers.Add(hover);
 
                 Trigger disabled = new Trigger { Property = UIElement.IsEnabledProperty, Value = false };
-                disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.45, "bd"));
+                disabled.Setters.Add(new Setter(UIElement.OpacityProperty, 0.5, "bd"));
                 tpl.Triggers.Add(disabled);
 
                 st.Setters.Add(new Setter(Button.TemplateProperty, tpl));
@@ -355,7 +351,7 @@ namespace CrossBeam.Installer
                 return st;
             }
 
-            private static Style CreateFluentCheckStyle()
+            private static Style CreateWizardCheckStyle()
             {
                 Style st = new Style(typeof(CheckBox));
                 ControlTemplate tpl = new ControlTemplate(typeof(CheckBox));
@@ -365,11 +361,11 @@ namespace CrossBeam.Installer
 
                 FrameworkElementFactory box = new FrameworkElementFactory(typeof(Border));
                 box.Name = "box";
-                box.SetValue(Border.WidthProperty, 17.0);
-                box.SetValue(Border.HeightProperty, 17.0);
-                box.SetValue(Border.CornerRadiusProperty, new CornerRadius(5));
-                box.SetValue(Border.BackgroundProperty, Hex("#18FFFFFF"));
-                box.SetValue(Border.BorderBrushProperty, Hex("#38FFFFFF"));
+                box.SetValue(Border.WidthProperty, 16.0);
+                box.SetValue(Border.HeightProperty, 16.0);
+                box.SetValue(Border.CornerRadiusProperty, new CornerRadius(3));
+                box.SetValue(Border.BackgroundProperty, Brushes.White);
+                box.SetValue(Border.BorderBrushProperty, Hex("#FF9CA3AF"));
                 box.SetValue(Border.BorderThicknessProperty, new Thickness(1));
                 box.SetValue(Border.VerticalAlignmentProperty, VerticalAlignment.Center);
 
@@ -385,7 +381,7 @@ namespace CrossBeam.Installer
                 box.AppendChild(mark);
 
                 FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
-                cp.SetValue(ContentPresenter.MarginProperty, new Thickness(9, 0, 0, 0));
+                cp.SetValue(ContentPresenter.MarginProperty, new Thickness(8, 0, 0, 0));
                 cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
 
                 sp.AppendChild(box);
@@ -393,209 +389,255 @@ namespace CrossBeam.Installer
                 tpl.VisualTree = sp;
 
                 Trigger chk = new Trigger { Property = ToggleButton.IsCheckedProperty, Value = true };
-                chk.Setters.Add(new Setter(Border.BackgroundProperty, Hex("#FF0EA5E9"), "box"));
-                chk.Setters.Add(new Setter(Border.BorderBrushProperty, Hex("#FF38BDF8"), "box"));
+                chk.Setters.Add(new Setter(Border.BackgroundProperty, Hex("#FF2B27F5"), "box"));
+                chk.Setters.Add(new Setter(Border.BorderBrushProperty, Hex("#FF2B27F5"), "box"));
                 chk.Setters.Add(new Setter(UIElement.VisibilityProperty, Visibility.Visible, "mark"));
                 tpl.Triggers.Add(chk);
 
                 st.Setters.Add(new Setter(CheckBox.TemplateProperty, tpl));
-                st.Setters.Add(new Setter(CheckBox.ForegroundProperty, Hex("#FFE2E8F0")));
+                st.Setters.Add(new Setter(CheckBox.ForegroundProperty, Hex("#FF1F2937")));
                 st.Setters.Add(new Setter(CheckBox.FontFamilyProperty, new FontFamily("Segoe UI")));
                 st.Setters.Add(new Setter(CheckBox.FontSizeProperty, 12.5));
                 st.Setters.Add(new Setter(CheckBox.CursorProperty, Cursors.Hand));
                 return st;
             }
 
-            private void BuildFluentMicaUi()
+            private void BuildClassicWizardUi()
             {
-                _windowSurface = new Border();
-                _windowSurface.Background = Hex("#FF1C2028");
-                _windowSurface.BorderBrush = Hex("#24FFFFFF");
-                _windowSurface.BorderThickness = new Thickness(1);
-                _windowSurface.Padding = new Thickness(20, 14, 20, 18);
+                Grid root = new Grid();
+                root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
-                _windowSurface.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+                // Top split area: Classic Left Graphic Banner + Right White Wizard Pane
+                Grid topArea = new Grid();
+                topArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(168) });
+                topArea.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                Grid.SetRow(topArea, 0);
+
+                // --- LEFT BANNER PANEL (InstallShield Classic Geometry + CrossBeam App Icon) ---
+                Border leftBanner = new Border();
+                LinearGradientBrush bannerBg = new LinearGradientBrush(
+                    (Color)ColorConverter.ConvertFromString("#FF0F172A"),
+                    (Color)ColorConverter.ConvertFromString("#FF1E3A8A"),
+                    new Point(0, 0), new Point(1, 1));
+                leftBanner.Background = bannerBg;
+                leftBanner.ClipToBounds = true;
+                Grid.SetColumn(leftBanner, 0);
+
+                Grid bannerLayers = new Grid();
+
+                // Decorative translucent diagonal arcs matching classic wizard artwork
+                Border arc1 = new Border();
+                arc1.Width = 220;
+                arc1.Height = 220;
+                arc1.CornerRadius = new CornerRadius(110);
+                arc1.Background = Hex("#186C68FF");
+                arc1.Margin = new Thickness(-80, 110, 0, -40);
+                arc1.HorizontalAlignment = HorizontalAlignment.Left;
+                arc1.VerticalAlignment = VerticalAlignment.Bottom;
+                bannerLayers.Children.Add(arc1);
+
+                Border arc2 = new Border();
+                arc2.Width = 170;
+                arc2.Height = 170;
+                arc2.CornerRadius = new CornerRadius(85);
+                arc2.BorderBrush = Hex("#2E38BDF8");
+                arc2.BorderThickness = new Thickness(18);
+                arc2.Margin = new Thickness(38, 130, -50, -30);
+                arc2.HorizontalAlignment = HorizontalAlignment.Right;
+                arc2.VerticalAlignment = VerticalAlignment.Bottom;
+                bannerLayers.Children.Add(arc2);
+
+                // Framed white-bordered App Icon box near top-center/right (InstallShield style)
+                StackPanel bannerContent = new StackPanel();
+                bannerContent.Margin = new Thickness(16, 26, 16, 18);
+
+                Border iconFrame = new Border();
+                iconFrame.Width = 64;
+                iconFrame.Height = 64;
+                iconFrame.Background = Brushes.White;
+                iconFrame.BorderBrush = Hex("#55FFFFFF");
+                iconFrame.BorderThickness = new Thickness(2);
+                iconFrame.CornerRadius = new CornerRadius(10);
+                iconFrame.HorizontalAlignment = HorizontalAlignment.Right;
+                iconFrame.Padding = new Thickness(4);
+                iconFrame.Effect = new System.Windows.Media.Effects.DropShadowEffect
                 {
-                    if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+                    Color = Colors.Black,
+                    BlurRadius = 14,
+                    ShadowDepth = 2,
+                    Opacity = 0.4
                 };
-
-                StackPanel main = new StackPanel();
-
-                // 1. Clean Brand Header (uses single native Win11 dark Mica titlebar above it — zero duplicate caption buttons)
-                Grid titleBar = new Grid();
-                titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                titleBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
                 if (_appIconSource != null)
                 {
                     Image icoImg = new Image();
                     icoImg.Source = _appIconSource;
-                    icoImg.Width = 30;
-                    icoImg.Height = 30;
+                    icoImg.Stretch = Stretch.Uniform;
                     RenderOptions.SetBitmapScalingMode(icoImg, BitmapScalingMode.HighQuality);
-                    Grid.SetColumn(icoImg, 0);
-                    titleBar.Children.Add(icoImg);
+                    iconFrame.Child = icoImg;
                 }
+                bannerContent.Children.Add(iconFrame);
 
-                StackPanel brandRow = new StackPanel();
-                brandRow.Orientation = Orientation.Horizontal;
-                brandRow.VerticalAlignment = VerticalAlignment.Center;
-                brandRow.Margin = new Thickness(11, 0, 0, 0);
+                StackPanel bannerFooter = new StackPanel();
+                bannerFooter.VerticalAlignment = VerticalAlignment.Bottom;
+                bannerFooter.Margin = new Thickness(16, 0, 16, 16);
 
-                TextBlock titleTxt = new TextBlock();
-                titleTxt.Text = "CrossBeam";
-                titleTxt.FontFamily = new FontFamily("Segoe UI");
-                titleTxt.FontSize = 15;
-                titleTxt.FontWeight = FontWeights.SemiBold;
-                titleTxt.Foreground = Hex("#FFF8FAFC");
-                titleTxt.VerticalAlignment = VerticalAlignment.Center;
-                brandRow.Children.Add(titleTxt);
-
-                Border pillWrap = new Border();
-                pillWrap.CornerRadius = new CornerRadius(8);
-                pillWrap.Background = Hex("#2238BDF8");
-                pillWrap.BorderBrush = Hex("#4438BDF8");
-                pillWrap.BorderThickness = new Thickness(1);
-                pillWrap.Padding = new Thickness(7, 2, 7, 2);
-                pillWrap.Margin = new Thickness(8, 0, 0, 0);
-                pillWrap.VerticalAlignment = VerticalAlignment.Center;
+                TextBlock brandWord = new TextBlock();
+                brandWord.Text = "CrossBeam";
+                brandWord.FontFamily = new FontFamily("Segoe UI");
+                brandWord.FontSize = 15;
+                brandWord.FontWeight = FontWeights.Bold;
+                brandWord.Foreground = Brushes.White;
+                bannerFooter.Children.Add(brandWord);
 
                 _versionPill = new TextBlock();
-                _versionPill.Text = "v1.0.0";
+                _versionPill.Text = "Version 1.1.0";
                 _versionPill.FontFamily = new FontFamily("Segoe UI");
-                _versionPill.FontSize = 10.5;
-                _versionPill.FontWeight = FontWeights.SemiBold;
-                _versionPill.Foreground = Hex("#FF38BDF8");
-                pillWrap.Child = _versionPill;
-                brandRow.Children.Add(pillWrap);
+                _versionPill.FontSize = 11.5;
+                _versionPill.Foreground = Hex("#FF93C5FD");
+                _versionPill.Margin = new Thickness(0, 2, 0, 0);
+                bannerFooter.Children.Add(_versionPill);
 
-                Grid.SetColumn(brandRow, 1);
-                titleBar.Children.Add(brandRow);
+                bannerLayers.Children.Add(bannerContent);
+                bannerLayers.Children.Add(bannerFooter);
+                leftBanner.Child = bannerLayers;
+                topArea.Children.Add(leftBanner);
 
-                main.Children.Add(titleBar);
+                // --- RIGHT WHITE WIZARD PANE ---
+                Border rightPane = new Border();
+                rightPane.Background = Brushes.White;
+                rightPane.Padding = new Thickness(26, 22, 26, 20);
+                Grid.SetColumn(rightPane, 1);
 
-                // Section Title
+                StackPanel rightMain = new StackPanel();
+
                 _headingText = new TextBlock();
-                _headingText.Text = _autoUpdate ? "Updating CrossBeam" : "Install CrossBeam";
+                _headingText.Text = _autoUpdate ? "Updating CrossBeam..." : "Installing CrossBeam";
                 _headingText.FontFamily = new FontFamily("Segoe UI");
-                _headingText.FontSize = 18;
-                _headingText.FontWeight = FontWeights.SemiBold;
-                _headingText.Foreground = Hex("#FFFFFFFF");
-                _headingText.Margin = new Thickness(0, 12, 0, 12);
-                main.Children.Add(_headingText);
+                _headingText.FontSize = 17.5;
+                _headingText.FontWeight = FontWeights.Bold;
+                _headingText.Foreground = Hex("#FF111827");
+                _headingText.Margin = new Thickness(0, 0, 0, 8);
+                rightMain.Children.Add(_headingText);
 
-                // 2. WinUI SettingsCard-style Container
-                Border settingsCard = new Border();
-                settingsCard.CornerRadius = new CornerRadius(10);
-                settingsCard.Background = Hex("#14FFFFFF");
-                settingsCard.BorderBrush = Hex("#1FFFFFFF");
-                settingsCard.BorderThickness = new Thickness(1);
-                settingsCard.Padding = new Thickness(16, 14, 16, 14);
-                settingsCard.Margin = new Thickness(0, 0, 0, 14);
+                _introText = new TextBlock();
+                _introText.Text = _autoUpdate
+                    ? "CrossBeam Setup is downloading and applying the latest app update."
+                    : "CrossBeam Setup will guide you through installing the local Wi-Fi screen-edge portal on your Windows PC.";
+                _introText.FontFamily = new FontFamily("Segoe UI");
+                _introText.FontSize = 12.5;
+                _introText.Foreground = Hex("#FF4B5563");
+                _introText.TextWrapping = TextWrapping.Wrap;
+                _introText.Margin = new Thickness(0, 0, 0, 18);
+                rightMain.Children.Add(_introText);
 
                 Grid bodyGrid = new Grid();
-                Style chkStyle = CreateFluentCheckStyle();
+                Style chkStyle = CreateWizardCheckStyle();
 
-                // --- PAGE 1: Slim Options ---
+                // --- PAGE 1: Options ---
                 _optionsPage = new StackPanel();
 
-                Border pathCard = new Border();
-                pathCard.CornerRadius = new CornerRadius(7);
-                pathCard.Background = Hex("#24000000");
-                pathCard.BorderBrush = Hex("#22FFFFFF");
-                pathCard.BorderThickness = new Thickness(1);
-                pathCard.Padding = new Thickness(10, 6, 6, 6);
-                pathCard.Margin = new Thickness(0, 0, 0, 12);
+                TextBlock pathLabel = new TextBlock();
+                pathLabel.Text = "Destination folder:";
+                pathLabel.FontFamily = new FontFamily("Segoe UI");
+                pathLabel.FontSize = 12;
+                pathLabel.FontWeight = FontWeights.SemiBold;
+                pathLabel.Foreground = Hex("#FF374151");
+                pathLabel.Margin = new Thickness(0, 0, 0, 5);
+                _optionsPage.Children.Add(pathLabel);
 
                 Grid pathGrid = new Grid();
                 pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 pathGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                pathGrid.Margin = new Thickness(0, 0, 0, 14);
 
                 _pathBox = new TextBox();
                 _pathBox.Text = GetDefaultInstallDir();
-                _pathBox.Background = Brushes.Transparent;
-                _pathBox.BorderThickness = new Thickness(0);
-                _pathBox.Foreground = Hex("#FFE2E8F0");
+                _pathBox.Background = Hex("#FFF9FAFB");
+                _pathBox.BorderBrush = Hex("#FFD1D5DB");
+                _pathBox.BorderThickness = new Thickness(1);
+                _pathBox.Foreground = Hex("#FF111827");
                 _pathBox.FontFamily = new FontFamily("Segoe UI");
                 _pathBox.FontSize = 11.5;
+                _pathBox.Padding = new Thickness(7, 5, 7, 5);
                 _pathBox.Margin = new Thickness(0, 0, 8, 0);
                 _pathBox.VerticalContentAlignment = VerticalAlignment.Center;
                 Grid.SetColumn(_pathBox, 0);
                 pathGrid.Children.Add(_pathBox);
 
                 Button browseBtn = new Button();
-                browseBtn.Content = "Browse";
-                browseBtn.Padding = new Thickness(10, 4, 10, 4);
-                browseBtn.FontSize = 11.5;
-                browseBtn.Style = CreateFluentButtonStyle("#1AFFFFFF", "#2AFFFFFF", "#FFF8FAFC", "#24FFFFFF", 6);
+                browseBtn.Content = "Browse...";
+                browseBtn.Padding = new Thickness(12, 5, 12, 5);
+                browseBtn.FontSize = 12;
+                browseBtn.Style = CreateWizardButtonStyle(primary: false);
                 browseBtn.Click += OnBrowseClick;
                 Grid.SetColumn(browseBtn, 1);
                 pathGrid.Children.Add(browseBtn);
-
-                pathCard.Child = pathGrid;
-                _optionsPage.Children.Add(pathCard);
+                _optionsPage.Children.Add(pathGrid);
 
                 _chkStartup = new CheckBox();
-                _chkStartup.Content = "Launch silently when Windows starts";
+                _chkStartup.Content = "Launch silently when Windows starts (0% idle CPU)";
                 _chkStartup.IsChecked = true;
                 _chkStartup.Style = chkStyle;
-                _chkStartup.Margin = new Thickness(2, 0, 0, 8);
+                _chkStartup.Margin = new Thickness(0, 0, 0, 9);
                 _optionsPage.Children.Add(_chkStartup);
 
                 _chkShortcuts = new CheckBox();
                 _chkShortcuts.Content = "Create Desktop & Start Menu shortcuts";
                 _chkShortcuts.IsChecked = true;
                 _chkShortcuts.Style = chkStyle;
-                _chkShortcuts.Margin = new Thickness(2, 0, 0, 0);
                 _optionsPage.Children.Add(_chkShortcuts);
 
                 bodyGrid.Children.Add(_optionsPage);
 
-                // --- PAGE 2: Slim Fluid Blue Progress ---
+                // --- PAGE 2: Progress ---
                 _progressPage = new StackPanel();
                 _progressPage.Visibility = Visibility.Collapsed;
+                _progressPage.Margin = new Thickness(0, 4, 0, 0);
 
                 Grid statTop = new Grid();
                 statTop.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
                 statTop.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 _statusText = new TextBlock();
-                _statusText.Text = _autoUpdate ? "Checking fast delta update..." : "Preparing...";
+                _statusText.Text = _autoUpdate ? "Checking fast delta update..." : "Preparing to install...";
                 _statusText.FontFamily = new FontFamily("Segoe UI");
-                _statusText.FontSize = 13;
+                _statusText.FontSize = 12.5;
                 _statusText.FontWeight = FontWeights.SemiBold;
-                _statusText.Foreground = Hex("#FFF8FAFC");
+                _statusText.Foreground = Hex("#FF111827");
                 Grid.SetColumn(_statusText, 0);
                 statTop.Children.Add(_statusText);
 
                 _pctText = new TextBlock();
                 _pctText.Text = "0%";
                 _pctText.FontFamily = new FontFamily("Segoe UI");
-                _pctText.FontSize = 12.5;
+                _pctText.FontSize = 12;
                 _pctText.FontWeight = FontWeights.SemiBold;
-                _pctText.Foreground = Hex("#FF38BDF8");
+                _pctText.Foreground = Hex("#FF2B27F5");
                 Grid.SetColumn(_pctText, 1);
                 statTop.Children.Add(_pctText);
 
                 _progressPage.Children.Add(statTop);
 
                 _barTrack = new Border();
-                _barTrack.Height = 7;
-                _barTrack.CornerRadius = new CornerRadius(3.5);
-                _barTrack.Background = Hex("#24FFFFFF");
+                _barTrack.Height = 14;
+                _barTrack.CornerRadius = new CornerRadius(3);
+                _barTrack.Background = Hex("#FFE5E7EB");
+                _barTrack.BorderBrush = Hex("#FFD1D5DB");
+                _barTrack.BorderThickness = new Thickness(1);
                 _barTrack.Margin = new Thickness(0, 10, 0, 8);
                 _barTrack.ClipToBounds = true;
 
                 _barFill = new Border();
-                _barFill.Height = 7;
+                _barFill.Height = 12;
                 _barFill.Width = 0;
                 _barFill.HorizontalAlignment = HorizontalAlignment.Left;
-                _barFill.CornerRadius = new CornerRadius(3.5);
-                LinearGradientBrush fluentBlue = new LinearGradientBrush(
-                    (Color)ColorConverter.ConvertFromString("#FF0284C7"),
-                    (Color)ColorConverter.ConvertFromString("#FF38BDF8"),
+                LinearGradientBrush wizardBar = new LinearGradientBrush(
+                    (Color)ColorConverter.ConvertFromString("#FF2B27F5"),
+                    (Color)ColorConverter.ConvertFromString("#FF0EA5E9"),
                     0);
-                _barFill.Background = fluentBlue;
+                _barFill.Background = wizardBar;
                 _barTrack.Child = _barFill;
                 _progressPage.Children.Add(_barTrack);
 
@@ -603,7 +645,7 @@ namespace CrossBeam.Installer
                 _detailText.Text = "Connecting to GitHub Releases...";
                 _detailText.FontFamily = new FontFamily("Segoe UI");
                 _detailText.FontSize = 11.5;
-                _detailText.Foreground = Hex("#FF94A3B8");
+                _detailText.Foreground = Hex("#FF6B7280");
                 _detailText.TextTrimming = TextTrimming.CharacterEllipsis;
                 _progressPage.Children.Add(_detailText);
 
@@ -611,7 +653,7 @@ namespace CrossBeam.Installer
                 _errorText.Visibility = Visibility.Collapsed;
                 _errorText.FontFamily = new FontFamily("Segoe UI");
                 _errorText.FontSize = 11.5;
-                _errorText.Foreground = Hex("#FFFCA5A5");
+                _errorText.Foreground = Hex("#FFDC2626");
                 _errorText.TextWrapping = TextWrapping.Wrap;
                 _errorText.Margin = new Thickness(0, 10, 0, 0);
                 _progressPage.Children.Add(_errorText);
@@ -622,76 +664,79 @@ namespace CrossBeam.Installer
                 _finishPage = new StackPanel();
                 _finishPage.Visibility = Visibility.Collapsed;
 
-                StackPanel doneRow = new StackPanel();
-                doneRow.Orientation = Orientation.Horizontal;
-                doneRow.Margin = new Thickness(0, 0, 0, 10);
-
-                Border okBadge = new Border();
-                okBadge.Width = 22;
-                okBadge.Height = 22;
-                okBadge.CornerRadius = new CornerRadius(11);
-                okBadge.Background = Hex("#2838BDF8");
-                TextBlock okTick = new TextBlock();
-                okTick.Text = "\u2713";
-                okTick.FontSize = 12;
-                okTick.FontWeight = FontWeights.Bold;
-                okTick.Foreground = Hex("#FF38BDF8");
-                okTick.HorizontalAlignment = HorizontalAlignment.Center;
-                okTick.VerticalAlignment = VerticalAlignment.Center;
-                okBadge.Child = okTick;
-                doneRow.Children.Add(okBadge);
-
                 TextBlock doneTitle = new TextBlock();
-                doneTitle.Text = "CrossBeam is ready to use";
+                doneTitle.Text = "\u2713 CrossBeam has been installed on your computer.";
                 doneTitle.FontFamily = new FontFamily("Segoe UI");
-                doneTitle.FontSize = 14;
+                doneTitle.FontSize = 13.5;
                 doneTitle.FontWeight = FontWeights.SemiBold;
-                doneTitle.Foreground = Hex("#FFF8FAFC");
-                doneTitle.Margin = new Thickness(9, 0, 0, 0);
-                doneTitle.VerticalAlignment = VerticalAlignment.Center;
-                doneRow.Children.Add(doneTitle);
-
-                _finishPage.Children.Add(doneRow);
+                doneTitle.Foreground = Hex("#FF059669");
+                doneTitle.TextWrapping = TextWrapping.Wrap;
+                doneTitle.Margin = new Thickness(0, 0, 0, 14);
+                _finishPage.Children.Add(doneTitle);
 
                 _chkLaunchAfter = new CheckBox();
-                _chkLaunchAfter.Content = "Open CrossBeam now";
+                _chkLaunchAfter.Content = "Launch CrossBeam now";
                 _chkLaunchAfter.IsChecked = true;
                 _chkLaunchAfter.Style = chkStyle;
-                _chkLaunchAfter.Margin = new Thickness(2, 2, 0, 0);
                 _finishPage.Children.Add(_chkLaunchAfter);
 
                 bodyGrid.Children.Add(_finishPage);
 
-                settingsCard.Child = bodyGrid;
-                main.Children.Add(settingsCard);
+                rightMain.Children.Add(bodyGrid);
+                rightPane.Child = rightMain;
+                topArea.Children.Add(rightPane);
+                root.Children.Add(topArea);
 
-                // 3. Fluent Action Buttons Row matching WinUI AccentButtonStyle
+                // --- BOTTOM CLASSIC WIZARD FOOTER BAR ---
+                Border footerBar = new Border();
+                footerBar.Background = Hex("#FFF3F4F6");
+                footerBar.BorderBrush = Hex("#FFE5E7EB");
+                footerBar.BorderThickness = new Thickness(0, 1, 0, 0);
+                footerBar.Padding = new Thickness(18, 12, 18, 12);
+                Grid.SetRow(footerBar, 1);
+
+                Grid footerGrid = new Grid();
+                footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                TextBlock legalTxt = new TextBlock();
+                legalTxt.Text = "CrossBeam Setup";
+                legalTxt.FontFamily = new FontFamily("Segoe UI");
+                legalTxt.FontSize = 11.5;
+                legalTxt.Foreground = Hex("#FF9CA3AF");
+                legalTxt.VerticalAlignment = VerticalAlignment.Center;
+                Grid.SetColumn(legalTxt, 0);
+                footerGrid.Children.Add(legalTxt);
+
                 StackPanel btnRow = new StackPanel();
                 btnRow.Orientation = Orientation.Horizontal;
-                btnRow.HorizontalAlignment = HorizontalAlignment.Right;
-
-                _cancelBtn = new Button();
-                _cancelBtn.Content = "Cancel";
-                _cancelBtn.Padding = new Thickness(16, 7, 16, 7);
-                _cancelBtn.FontSize = 12.5;
-                _cancelBtn.Style = CreateFluentButtonStyle("#18FFFFFF", "#26FFFFFF", "#FFE2E8F0", "#22FFFFFF", 7);
-                _cancelBtn.Margin = new Thickness(0, 0, 8, 0);
-                _cancelBtn.Click += delegate { if (!_busy) Close(); };
-                btnRow.Children.Add(_cancelBtn);
+                Grid.SetColumn(btnRow, 1);
 
                 _primaryBtn = new Button();
                 _primaryBtn.Content = _autoUpdate ? "Update" : "Install";
-                _primaryBtn.Padding = new Thickness(22, 7, 22, 7);
+                _primaryBtn.MinWidth = 86;
+                _primaryBtn.Padding = new Thickness(16, 6, 16, 6);
                 _primaryBtn.FontSize = 12.5;
                 _primaryBtn.FontWeight = FontWeights.SemiBold;
-                _primaryBtn.Style = CreateFluentButtonStyle("#FF0EA5E9", "#FF0284C7", "#FFFFFFFF", "#FF38BDF8", 7);
+                _primaryBtn.Style = CreateWizardButtonStyle(primary: true);
+                _primaryBtn.Margin = new Thickness(0, 0, 8, 0);
                 _primaryBtn.Click += OnPrimaryClick;
                 btnRow.Children.Add(_primaryBtn);
 
-                main.Children.Add(btnRow);
+                _cancelBtn = new Button();
+                _cancelBtn.Content = "Cancel";
+                _cancelBtn.MinWidth = 82;
+                _cancelBtn.Padding = new Thickness(16, 6, 16, 6);
+                _cancelBtn.FontSize = 12.5;
+                _cancelBtn.Style = CreateWizardButtonStyle(primary: false);
+                _cancelBtn.Click += delegate { if (!_busy) Close(); };
+                btnRow.Children.Add(_cancelBtn);
 
-                _windowSurface.Child = main;
-                Content = _windowSurface;
+                footerGrid.Children.Add(btnRow);
+                footerBar.Child = footerGrid;
+                root.Children.Add(footerBar);
+
+                Content = root;
             }
 
             private void OnLoaded(object sender, RoutedEventArgs e)
@@ -786,7 +831,7 @@ namespace CrossBeam.Installer
                 {
                     string zipPath = _localZip;
                     string expectedSha = null;
-                    string versionLabel = "1.0.0";
+                    string versionLabel = "1.1.0";
                     bool isDeltaPatch = false;
 
                     if (string.IsNullOrEmpty(zipPath))
@@ -797,7 +842,7 @@ namespace CrossBeam.Installer
                         if (!string.IsNullOrEmpty(release.VersionTag))
                         {
                             versionLabel = release.VersionTag;
-                            _versionPill.Text = "v" + versionLabel.TrimStart('v', 'V');
+                            _versionPill.Text = "Version " + versionLabel.TrimStart('v', 'V');
                         }
 
                         bool hasLocalRuntime = CanUseDeltaPatch(_installedDir);
@@ -891,6 +936,7 @@ namespace CrossBeam.Installer
                     }
 
                     _headingText.Text = "Installation Complete";
+                    _introText.Text = "CrossBeam is ready. Scan the QR code on the Home tab once to link your phone.";
                     _progressPage.Visibility = Visibility.Collapsed;
                     _finishPage.Visibility = Visibility.Visible;
                     _primaryBtn.Content = "Finish";
@@ -901,6 +947,7 @@ namespace CrossBeam.Installer
                 {
                     _busy = false;
                     _headingText.Text = "Setup Interrupted";
+                    _introText.Text = "Setup encountered an issue and could not finish.";
                     _primaryBtn.Content = "Retry";
                     _primaryBtn.IsEnabled = true;
                     _cancelBtn.IsEnabled = true;
@@ -923,7 +970,7 @@ namespace CrossBeam.Installer
                     _pctText.Text = string.Format("{0:0}%", pct);
                     _detailText.Text = detail;
 
-                    double trackW = _barTrack.ActualWidth > 10 ? _barTrack.ActualWidth : 372.0;
+                    double trackW = _barTrack.ActualWidth > 10 ? _barTrack.ActualWidth : 300.0;
                     double targetW = Math.Max(0.0, Math.Min(trackW, trackW * (pct / 100.0)));
 
                     DoubleAnimation anim = new DoubleAnimation(targetW, TimeSpan.FromMilliseconds(120));
@@ -953,7 +1000,7 @@ namespace CrossBeam.Installer
                 catch { }
 
                 ReleaseAssetInfo fallback = new ReleaseAssetInfo();
-                fallback.VersionTag = "1.0.0";
+                fallback.VersionTag = "1.1.0";
                 fallback.FullZipUrl = "https://github.com/" + repo + "/releases/latest/download/" + FullZipName;
                 fallback.FullShaUrl = "https://github.com/" + repo + "/releases/latest/download/" + FullZipName + ".sha256";
                 fallback.PatchZipUrl = "https://github.com/" + repo + "/releases/latest/download/" + PatchZipName;

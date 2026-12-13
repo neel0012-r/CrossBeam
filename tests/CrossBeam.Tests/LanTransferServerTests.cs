@@ -403,4 +403,54 @@ public sealed class LanTransferServerTests
         using var doc2 = JsonDocument.Parse(pocketJson2);
         Assert.Equal(0, doc2.RootElement.GetProperty("items").GetArrayLength());
     }
+
+    [Fact]
+    public async Task ManifestEndpoint_WithBondQuery_SetsStartUrlAndScope()
+    {
+        await using var fx = new TestFixture();
+        await fx.StartAsync();
+
+        var plainResp = await fx.Client.GetAsync("/manifest.json");
+        Assert.Equal(HttpStatusCode.OK, plainResp.StatusCode);
+        using (var plainDoc = JsonDocument.Parse(await plainResp.Content.ReadAsStringAsync()))
+        {
+            Assert.False(plainDoc.RootElement.TryGetProperty("start_url", out _));
+        }
+
+        var bondedResp = await fx.Client.GetAsync("/manifest.json?bond=tok_abc123");
+        Assert.Equal(HttpStatusCode.OK, bondedResp.StatusCode);
+        using (var bondedDoc = JsonDocument.Parse(await bondedResp.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("/#bond=tok_abc123", bondedDoc.RootElement.GetProperty("start_url").GetString());
+            Assert.Equal("/", bondedDoc.RootElement.GetProperty("scope").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task SameDeviceHttpRePair_SucceedsWhenThreeSlotsFull()
+    {
+        await using var fx = new TestFixture();
+        await fx.StartAsync();
+
+        foreach (var name in new[] { "iPhone", "Pixel", "iPad" })
+        {
+            var s = fx.Bonds.CreatePairingSession();
+            var body = JsonSerializer.Serialize(new { code = s.Code, deviceName = name, clientId = "cid-" + name });
+            var resp = await fx.Client.PostAsync("/api/pair/request", new StringContent(body, Encoding.UTF8, "application/json"));
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+            using var d = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            var approval = await fx.Bonds.ApprovePendingRequestAsync(d.RootElement.GetProperty("requestId").GetString()!);
+            Assert.True(approval.Success);
+        }
+
+        // Same device re-pairs (isolated storage -> new clientId, same IP & name)
+        var sRe = fx.Bonds.CreatePairingSession();
+        var reBody = JsonSerializer.Serialize(new { code = sRe.Code, deviceName = "iPhone", clientId = "cid-ios-standalone" });
+        var reResp = await fx.Client.PostAsync("/api/pair/request", new StringContent(reBody, Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.OK, reResp.StatusCode);
+        using var reDoc = JsonDocument.Parse(await reResp.Content.ReadAsStringAsync());
+        var reApproval = await fx.Bonds.ApprovePendingRequestAsync(reDoc.RootElement.GetProperty("requestId").GetString()!);
+        Assert.True(reApproval.Success);
+        Assert.Equal(3, fx.Bonds.GetDevices().Count);
+    }
 }

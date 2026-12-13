@@ -35,6 +35,7 @@ internal static class Win32Interop
     public const uint WM_TIMER = 0x0113;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_DPICHANGED = 0x02E0;
+    public const uint WM_SETTINGCHANGE = 0x001A;
     public const uint WM_HOTKEY = 0x0312;
     public const uint WM_RBUTTONUP = 0x0205;
     public const uint WM_LBUTTONDBLCLK = 0x0203;
@@ -79,10 +80,16 @@ internal static class Win32Interop
     public const uint TPM_BOTTOMALIGN = 0x0020;
 
     public const uint CF_TEXT = 1;
-    public const uint CF_UNICODETEXT = 13;
     public const uint CF_DIB = 8;
+    public const uint CF_UNICODETEXT = 13;
     public const uint CF_HDROP = 15;
+    public const uint CF_DIBV5 = 17;
     public const uint GMEM_MOVEABLE = 0x0002;
+    public const uint LLMHF_INJECTED = 0x00000001;
+    public const uint INPUT_MOUSE = 0;
+    public const uint MOUSEEVENTF_MOVE = 0x0001;
+    public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    public const int MDT_EFFECTIVE_DPI = 0;
 
     public const int DROPEFFECT_NONE = 0;
     public const int DROPEFFECT_COPY = 1;
@@ -101,6 +108,24 @@ internal static class Win32Interop
         public uint flags;
         public uint time;
         public nuint dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT
+    {
+        public int dx;
+        public int dy;
+        public uint mouseData;
+        public uint dwFlags;
+        public uint time;
+        public nuint dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT
+    {
+        public uint type;
+        public MOUSEINPUT mi;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -466,6 +491,18 @@ internal static class Win32Interop
     public static extern uint GetDpiForWindow(nint hwnd);
 
     [DllImport("user32.dll")]
+    public static extern nint MonitorFromPoint(POINT pt, uint dwFlags);
+
+    [DllImport("shcore.dll")]
+    public static extern int GetDpiForMonitor(nint hmonitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint RegisterClipboardFormatW(string lpszFormat);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint SendInput(uint cInputs, [In] INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
     public static extern nint GetDC(nint hWnd);
 
     [DllImport("user32.dll")]
@@ -570,6 +607,12 @@ internal static class Win32Interop
 
     [DllImport("gdiplus.dll")]
     public static extern int GdipSetTextRenderingHint(nint graphics, int mode);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipSetPixelOffsetMode(nint graphics, int pixelOffsetMode);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipSetInterpolationMode(nint graphics, int interpolationMode);
 
     [DllImport("gdiplus.dll")]
     public static extern int GdipGraphicsClear(nint graphics, uint color);
@@ -805,6 +848,94 @@ internal static class Win32Interop
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(bmp.AsSpan(10, 4), pixelOffset);
         Buffer.BlockCopy(dib, 0, bmp, 14, dib.Length);
         return bmp;
+    }
+
+    public static double GetMonitorDpiScale(WorkAreaRect monitor)
+    {
+        try
+        {
+            var pt = new POINT
+            {
+                x = monitor.Left + Math.Max(1, monitor.Width) / 2,
+                y = monitor.Top + Math.Max(1, monitor.Height) / 2
+            };
+            nint hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            if (hMon != nint.Zero && GetDpiForMonitor(hMon, MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX >= 96)
+                return Math.Clamp(dpiX / 96.0, 1.0, 3.0);
+        }
+        catch { }
+        return 1.0;
+    }
+
+    public static void SendZeroMouseMove()
+    {
+        try
+        {
+            var inputs = new[]
+            {
+                new INPUT
+                {
+                    type = INPUT_MOUSE,
+                    mi = new MOUSEINPUT { dx = 0, dy = 0, dwFlags = MOUSEEVENTF_MOVE }
+                }
+            };
+            SendInput(1, inputs, Marshal.SizeOf<INPUT>());
+        }
+        catch { }
+    }
+
+    public static byte[]? ReadHGlobalBytes(nint hGlobal, int maxBytes = 64 * 1024 * 1024)
+    {
+        if (hGlobal == nint.Zero) return null;
+        nint ptr = GlobalLock(hGlobal);
+        if (ptr == nint.Zero) return null;
+        try
+        {
+            ulong rawSize = GlobalSize(hGlobal);
+            if (rawSize == 0 || rawSize > (ulong)maxBytes) return null;
+            int sz = (int)rawSize;
+            var data = new byte[sz];
+            Marshal.Copy(ptr, data, 0, sz);
+            return data;
+        }
+        finally
+        {
+            GlobalUnlock(hGlobal);
+        }
+    }
+
+    public static byte[]? ReadIStreamBytes(IStream? stream, int maxBytes = 64 * 1024 * 1024)
+    {
+        if (stream is null) return null;
+        try
+        {
+            stream.Seek(0, 0 /* STREAM_SEEK_SET */, nint.Zero);
+        }
+        catch { }
+
+        using var ms = new MemoryStream();
+        var buf = new byte[64 * 1024];
+        nint bytesReadPtr = Marshal.AllocCoTaskMem(sizeof(int));
+        try
+        {
+            while (ms.Length < maxBytes)
+            {
+                int toRead = (int)Math.Min(buf.Length, maxBytes - ms.Length);
+                stream.Read(buf, toRead, bytesReadPtr);
+                int read = Marshal.ReadInt32(bytesReadPtr);
+                if (read <= 0) break;
+                ms.Write(buf, 0, read);
+            }
+            return ms.Length > 0 ? ms.ToArray() : null;
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(bytesReadPtr);
+        }
     }
 
     public static nint CreateRoundedPath(float x, float y, float w, float h, float r)

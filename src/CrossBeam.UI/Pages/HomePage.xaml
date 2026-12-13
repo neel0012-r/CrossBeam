@@ -59,10 +59,31 @@
                 <!-- Left Card: Pair Phone -->
                 <Border Grid.Column="0" Style="{StaticResource SettingsCardStyle}">
                     <StackPanel Spacing="12">
-                        <StackPanel Spacing="2">
-                            <TextBlock Text="Connect your phone" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="16" />
-                            <TextBlock Text="Scan once with your phone camera, then save to Home Screen." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
-                        </StackPanel>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="2">
+                                <TextBlock Text="Connect your phone" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="16" />
+                                <TextBlock Text="Scan once with your phone camera, then save to Home Screen." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                            </StackPanel>
+                            <Button
+                                x:Name="QrHelpBtn"
+                                Grid.Column="1"
+                                Width="24"
+                                Height="24"
+                                Padding="0"
+                                CornerRadius="12"
+                                VerticalAlignment="Top"
+                                Background="{ThemeResource SubtleFillColorTertiaryBrush}"
+                                BorderThickness="1"
+                                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                ToolTipService.ToolTip="Difference between Direct Wi-Fi QR &amp; .local Auto-IP QR"
+                                Click="QrHelpBtn_Click">
+                                <TextBlock Text="?" FontSize="11" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            </Button>
+                        </Grid>
 
                         <Grid ColumnSpacing="14">
                             <Grid.ColumnDefinitions>

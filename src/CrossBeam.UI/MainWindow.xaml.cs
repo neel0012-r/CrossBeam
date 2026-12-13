@@ -448,10 +448,10 @@ public sealed partial class MainWindow : Window
                 GuideStepBadge.Text = $"v{CrossBeamSettings.AppVersion}";
                 GuideLeadText.Text = $"Highlights in CrossBeam v{CrossBeamSettings.AppVersion}:";
                 RenderBullets([
-                    "Two-stage screen edge portal: drag near edge to peek, hover to expand, or pull back & re-enter effortlessly.",
-                    "Official Windows notifications for edge drops & phone receives (silent when sending inside the app).",
-                    "Bidirectional phone web portal (All | From PC | Sent) with DPAPI encryption and per-item Remove sync.",
-                    "Session-smart window sizing (0 MB UI RAM when closed, 0% idle CPU listener) & ~1 MB delta GitHub updates."
+                    "Phone UI upgraded: dedicated Gallery, Files, and Camera (Photo/Video) actions plus HTTP clipboard paste cue.",
+                    "iOS Add-to-Home-Screen persistence fix: bonded manifest URL + duplicate slot protection.",
+                    "Browser text & download drag support, strict Drop-Pill box targeting, crisp DPI-scaled sidebar & rock-solid trigger.",
+                    "Official Windows notifications, session window size memory, and InstallShield-style Setup Wizard."
                 ]);
                 GuideNextBtn.Content = "Done";
             }

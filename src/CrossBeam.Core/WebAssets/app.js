@@ -1,6 +1,7 @@
 (() => {
   const BOND_KEY = "crossbeam_bond_secret";
   const TIP_KEY = "crossbeam_tip_dismissed";
+  const CLIENT_ID_KEY = "crossbeam_client_id";
 
   const $ = (id) => document.getElementById(id);
   const bootView = $("bootView");
@@ -14,6 +15,10 @@
   const myDeviceNameLabel = $("myDeviceNameLabel");
   const renameSheet = $("renameSheet");
   const renameInput = $("renameInput");
+  const manifestLink = $("manifestLink");
+  const textInput = $("textInput");
+  const cameraBtn = $("cameraBtn");
+  const cameraChoice = $("cameraChoice");
 
   function storageGet(k) {
     try { return localStorage.getItem(k) || ""; } catch { return ""; }
@@ -25,11 +30,30 @@
     try { localStorage.removeItem(k); } catch { }
   }
 
+  function getOrCreateClientId() {
+    let cid = storageGet(CLIENT_ID_KEY);
+    if (cid) return cid;
+    try {
+      if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        cid = crypto.randomUUID();
+      } else {
+        cid = "cb_" + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      }
+    } catch {
+      cid = "cb_" + Date.now().toString(36);
+    }
+    storageSet(CLIENT_ID_KEY, cid);
+    return cid;
+  }
+
+  const clientId = getOrCreateClientId();
   let secret = readBondSecret();
   let sse = null;
   let currentDeviceName = "My Phone";
   let currentFilter = "all";
   let cachedItems = [];
+  let awaitingManualPaste = false;
+  let pasteCueTimer = null;
   const blobUrls = [];
 
   function readBondSecret() {
@@ -43,6 +67,26 @@
       }
     } catch { }
     return storageGet(BOND_KEY);
+  }
+
+  function syncManifestAndUrl(token) {
+    if (manifestLink) {
+      manifestLink.setAttribute("href", token ? `/manifest.json?bond=${encodeURIComponent(token)}` : "/manifest.json");
+    }
+    if (token) {
+      try {
+        const target = `/#bond=${encodeURIComponent(token)}`;
+        if (location.search || location.hash !== `#bond=${encodeURIComponent(token)}`) {
+          history.replaceState(null, "", target);
+        }
+      } catch { }
+    }
+  }
+
+  function clearBondState() {
+    storageRemove(BOND_KEY);
+    secret = "";
+    if (manifestLink) manifestLink.setAttribute("href", "/manifest.json");
   }
 
   function showOnly(viewEl) {
@@ -90,6 +134,30 @@
     } catch { }
   }
 
+  async function copyTextFallback(text) {
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch { }
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      ta.remove();
+      return !!ok;
+    } catch {
+      return false;
+    }
+  }
+
   async function apiFetch(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (secret) headers.set("Authorization", `Bearer ${secret}`);
@@ -115,6 +183,7 @@
     const pairCode = params.get("pair");
 
     if (secret) {
+      syncManifestAndUrl(secret);
       const ok = await bootPortal();
       if (ok) return;
       if (!pairCode) return;
@@ -144,10 +213,19 @@
         const res = await fetch("/api/pair/request", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: pairCode, deviceName: $("deviceNameInput").value.trim() || "My Phone" })
+          body: JSON.stringify({
+            code: pairCode,
+            deviceName: $("deviceNameInput").value.trim() || "My Phone",
+            clientId,
+            existingSecret: secret || undefined
+          })
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "Pairing failed");
+        if (!res.ok) {
+          throw new Error(res.status === 403
+            ? "This QR code expired, was already used, or 3 devices are paired. Scan a fresh QR code on your PC."
+            : (data.error || "Pairing failed"));
+        }
         $("pairPendingBox").classList.remove("hidden");
         pollPairApproval(data.requestId);
       } catch (e) {
@@ -168,7 +246,12 @@
         if (data.status === "Approved" && data.secret) {
           secret = data.secret;
           storageSet(BOND_KEY, secret);
-          try { history.replaceState(null, "", `/#bond=${encodeURIComponent(secret)}`); } catch { }
+          syncManifestAndUrl(secret);
+          // Navigate directly onto /#bond= so iOS Safari Add to Home Screen snapshots the bonded manifest & URL
+          try {
+            location.replace(`/#bond=${encodeURIComponent(secret)}`);
+            return;
+          } catch { }
           showToast("Paired successfully");
           await bootPortal();
           return;
@@ -188,21 +271,22 @@
     try {
       const res = await apiFetch("/api/info");
       if (res.status === 401) {
-        storageRemove(BOND_KEY);
-        secret = "";
+        clearBondState();
         setStatus(false, "Unpaired", "Removed on PC");
         showOnly(unpairedView);
         return false;
       }
       if (!res.ok) throw new Error("Server unreachable");
       const info = await res.json();
+      syncManifestAndUrl(secret);
       showOnly(portalView);
       currentDeviceName = info.deviceName || "My Phone";
       myDeviceNameLabel.textContent = currentDeviceName;
       setStatus(true, "Connected", info.pcName);
 
       try {
-        if (!window.matchMedia("(display-mode: standalone)").matches && !storageGet(TIP_KEY)) {
+        const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+        if (!isStandalone && !storageGet(TIP_KEY)) {
           $("homeTip").classList.remove("hidden");
         }
       } catch { }
@@ -233,8 +317,7 @@
         showToast("Ping from PC");
       });
       sse.addEventListener("revoked", () => {
-        storageRemove(BOND_KEY);
-        secret = "";
+        clearBondState();
         try { location.hash = ""; } catch { }
         location.reload();
       });
@@ -330,8 +413,8 @@
         copyBtn.className = "btn btn-ghost btn-sm";
         copyBtn.textContent = "Copy";
         copyBtn.onclick = async () => {
-          try { await navigator.clipboard.writeText(item.textContent); showToast("Copied"); }
-          catch { showToast("Copy failed"); }
+          const copied = await copyTextFallback(item.textContent);
+          showToast(copied ? "Copied" : "Copy unavailable");
         };
         leftBtns.appendChild(copyBtn);
 
@@ -423,15 +506,17 @@
   };
 
   async function uploadFiles(fileList) {
-    if (!fileList || !fileList.length) return;
+    const files = fileList ? Array.from(fileList) : [];
+    if (!files.length) return;
     const wrap = $("uploadProgressWrap");
     const bar = $("uploadBar");
     const stats = $("uploadStats");
     const nameEl = $("uploadFileName");
     wrap.classList.remove("hidden");
 
-    for (const file of fileList) {
-      nameEl.textContent = file.name;
+    for (const file of files) {
+      const fileName = file.name || `capture_${Date.now()}.bin`;
+      nameEl.textContent = fileName;
       bar.style.width = "0%";
       stats.textContent = "0%";
 
@@ -440,7 +525,7 @@
         const started = performance.now();
         xhr.open("POST", "/api/upload", true);
         xhr.setRequestHeader("Authorization", `Bearer ${secret}`);
-        xhr.setRequestHeader("X-CrossBeam-Filename", encodeURIComponent(file.name));
+        xhr.setRequestHeader("X-CrossBeam-Filename", encodeURIComponent(fileName));
         xhr.setRequestHeader("Content-Type", "application/octet-stream");
 
         xhr.upload.onprogress = (ev) => {
@@ -453,10 +538,10 @@
         };
         xhr.onload = () => {
           if (xhr.status >= 200 && xhr.status < 300) {
-            showToast(`Sent ${file.name}`);
+            showToast(`Sent ${fileName}`);
             loadPocket();
           } else {
-            showToast(`Failed ${file.name}`);
+            showToast(`Failed ${fileName}`);
           }
           resolve();
         };
@@ -468,21 +553,107 @@
     setTimeout(() => wrap.classList.add("hidden"), 900);
   }
 
-  $("fileInput").onchange = (e) => { uploadFiles(e.target.files); e.target.value = ""; };
-  $("cameraInput").onchange = (e) => { uploadFiles(e.target.files); e.target.value = ""; };
+  function setCameraMenuOpen(open) {
+    if (!cameraChoice || !cameraBtn) return;
+    cameraChoice.classList.toggle("hidden", !open);
+    cameraBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  if (cameraBtn && cameraChoice) {
+    cameraBtn.onclick = () => setCameraMenuOpen(cameraChoice.classList.contains("hidden"));
+  }
+
+  function bindPickerInput(id, closeCamera) {
+    const input = $(id);
+    if (!input) return;
+    input.onchange = (e) => {
+      if (closeCamera) setCameraMenuOpen(false);
+      const picked = e.target.files ? Array.from(e.target.files) : [];
+      e.target.value = "";
+      if (picked.length) uploadFiles(picked);
+    };
+  }
+
+  bindPickerInput("galleryInput", false);
+  bindPickerInput("fileInput", false);
+  bindPickerInput("cameraInput", true);
+  bindPickerInput("videoInput", true);
+
   $("refreshBtn").onclick = loadPocket;
 
-  $("pasteBtn").onclick = async () => {
-    try {
-      const txt = await navigator.clipboard.readText();
-      if (txt) $("textInput").value = txt;
-    } catch {
-      showToast("Clipboard permission denied");
+  function insertTextAtCursor(el, text) {
+    if (!text) return;
+    const start = typeof el.selectionStart === "number" ? el.selectionStart : el.value.length;
+    const end = typeof el.selectionEnd === "number" ? el.selectionEnd : el.value.length;
+    const before = el.value.slice(0, start);
+    const after = el.value.slice(end);
+    el.value = before + text + after;
+    const pos = start + text.length;
+    try { el.setSelectionRange(pos, pos); } catch { }
+  }
+
+  function clearPasteCue() {
+    awaitingManualPaste = false;
+    clearTimeout(pasteCueTimer);
+    textInput.classList.remove("textarea-paste-cue");
+  }
+
+  textInput.addEventListener("paste", (ev) => {
+    if (awaitingManualPaste) {
+      clearPasteCue();
+      showToast("Pasted");
+      return;
     }
+    try {
+      const clip = ev.clipboardData && ev.clipboardData.getData("text/plain");
+      if (clip && !textInput.value) {
+        // Native browser paste handles insertion; no extra work needed.
+      }
+    } catch { }
+  });
+
+  $("pasteBtn").onclick = async () => {
+    clearPasteCue();
+    if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+      try {
+        const txt = await navigator.clipboard.readText();
+        if (txt) {
+          insertTextAtCursor(textInput, txt);
+          textInput.focus();
+          showToast("Pasted");
+          return;
+        }
+      } catch { }
+    }
+
+    // HTTP fallback on Android/iOS where navigator.clipboard.readText() is blocked
+    const prevValue = textInput.value;
+    try {
+      textInput.focus();
+      const len = textInput.value.length;
+      if (typeof textInput.setSelectionRange === "function") {
+        textInput.setSelectionRange(len, len);
+      }
+    } catch { }
+
+    let execPasted = false;
+    try {
+      execPasted = !!(document.execCommand && document.execCommand("paste"));
+    } catch { }
+
+    if (execPasted && textInput.value !== prevValue) {
+      showToast("Pasted");
+      return;
+    }
+
+    awaitingManualPaste = true;
+    textInput.classList.add("textarea-paste-cue");
+    pasteCueTimer = setTimeout(clearPasteCue, 8000);
+    showToast("Tap inside the box and choose Paste");
   };
 
   $("sendTextBtn").onclick = async () => {
-    const val = $("textInput").value.trim();
+    const val = textInput.value.trim();
     if (!val) return;
     try {
       const res = await apiFetch("/api/text", {
@@ -491,7 +662,8 @@
         body: JSON.stringify({ text: val })
       });
       if (res.ok) {
-        $("textInput").value = "";
+        textInput.value = "";
+        clearPasteCue();
         showToast("Sent to PC");
         loadPocket();
       } else {

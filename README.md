@@ -10,7 +10,7 @@
 [![Website](https://img.shields.io/badge/Website-Live%20Portal%20%26%20Demo-38BDF8?style=for-the-badge)](https://neel0012-r.github.io/CrossBeam/)
 [![Download](https://img.shields.io/badge/Download-CrossBeamSetup.exe-0EA5E9?style=for-the-badge)](https://github.com/neel0012-r/CrossBeam/releases/latest/download/CrossBeamSetup.exe)
 
-[![Version](https://img.shields.io/badge/Version-1.0.0-38BDF8?style=flat-square)](https://github.com/neel0012-r/CrossBeam/releases)
+[![Version](https://img.shields.io/badge/Version-1.1.0-38BDF8?style=flat-square)](https://github.com/neel0012-r/CrossBeam/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0A84FF?style=flat-square)](#install-windows-1011-x64)
 [![Runtime](https://img.shields.io/badge/.NET%2010-WinUI%203%20%2B%20Mica-38BDF8?style=flat-square)](#architecture)
 [![License](https://img.shields.io/badge/License-MIT-10E88A?style=flat-square)](LICENSE)
@@ -38,8 +38,8 @@ Download **`CrossBeamSetup.exe`** (`~60 KB` slim online installer) from **[GitHu
 
 ## Key Features
 
-- **Two-Stage Screen-Edge Portal:** Stays 100% invisible at rest (never blocks scrollbars, clicks, or Windows auto-hide taskbar). Hold & drag any real file, folder, image, or text near your active edge (`Right` default, or `Left` / `Top`) to glide out a slim peek bar — hover onto it to smoothly expand the glass **Drop Pill**, or pull back anytime to cancel and re-enter freely.
-- **Pair Once, Bonded Forever (No Phone App Required):** Scan the QR code on Home once in Chrome or Safari and **Add to Home Screen**. Uses a 256-bit cryptographic bond + `<pc-name>.local` mDNS + fixed port (`58921`) with an instant Direct Wi-Fi IP fallback QR.
+- **Two-Stage Screen-Edge Portal (Browser & Explorer Ready):** Stays 100% invisible at rest and auto-hide taskbar safe. Drag files, folders, browser text selections, or browser downloads near your edge (`Right`, `Left`, or `Top`) to glide out a slim peek bar — hover onto it to smoothly expand the DPI-crisp **Drop Pill** and drop strictly inside the box, or pull back anytime to cancel and re-enter cleanly.
+- **Pair Once, Bonded Forever (Android & iOS Safari):** Scan the QR code on Home (or click the `?` guide for **Direct Wi-Fi QR** vs **`.local` Auto-IP QR**) and **Add to Home Screen**. Syncs bonded tokens straight into your Home Screen shortcut (`#bond=...` manifest lock) and provides separate **Gallery**, **Files**, and **Camera (Photo/Video)** pickers + HTTP clipboard paste support.
 - **Bidirectional Pocket & Instant Sync:** Phone web portal (`All` / `From PC` / `Sent`) lets you send photos, camera captures, files, links, and OTPs in both directions, with one-tap **Remove** synced across PC & phone.
 - **Official Windows Notifications:** Sends clean native Windows notifications when beaming from the screen edge or receiving items from your phone (staying quiet during in-app sends).
 - **Split `0.0%` Idle CPU Engine & Session-Smart Window:**

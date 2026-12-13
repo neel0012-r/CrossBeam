@@ -6,6 +6,8 @@ public sealed class BondedDevice
     public string Id { get; set; } = string.Empty;
     public string Name { get; set; } = "Phone";
     public string TokenHashBase64 { get; set; } = string.Empty;
+    public string? ClientId { get; set; }
+    public string? LastIp { get; set; }
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastSeenUtc { get; set; } = DateTimeOffset.UtcNow;
     public bool IsDefault { get; set; }
@@ -25,6 +27,9 @@ public sealed class PendingPairRequest
 {
     public string RequestId { get; set; } = string.Empty;
     public string DeviceName { get; set; } = "My Phone";
+    public string? ClientId { get; set; }
+    public string? ClientIp { get; set; }
+    public string? ReplaceDeviceId { get; set; }
     public DateTimeOffset RequestedUtc { get; set; } = DateTimeOffset.UtcNow;
     public string Status { get; set; } = "Pending"; // Pending | Approved | Rejected
     public string? IssuedDeviceId { get; set; }

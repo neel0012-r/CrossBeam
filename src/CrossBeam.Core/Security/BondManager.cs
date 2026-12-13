@@ -78,12 +78,19 @@ public sealed class BondManager
         return session;
     }
 
-    public PendingPairRequest? SubmitPairingRequest(string? code, string? deviceName)
+    public PendingPairRequest? SubmitPairingRequest(
+        string? code,
+        string? deviceName,
+        string? clientId = null,
+        string? clientIp = null,
+        string? existingSecret = null)
     {
         if (string.IsNullOrWhiteSpace(code))
             return null;
 
         var cleanName = NormalizeDeviceName(deviceName);
+        var cleanClientId = NormalizeOptionalTag(clientId, 64);
+        var cleanIp = NormalizeOptionalTag(clientIp, 64);
 
         PendingPairRequest? created = null;
         lock (_sync)
@@ -93,14 +100,29 @@ public sealed class BondManager
                 return null;
             if (session.Consumed || session.ExpiresUtc <= DateTimeOffset.UtcNow)
                 return null;
-            if (_devices.Count >= MaxBondedDevices)
+
+            var existingMatch = FindMatchingDeviceLocked(cleanName, cleanClientId, cleanIp, existingSecret);
+            if (existingMatch is null && _devices.Count >= MaxBondedDevices)
                 return null;
 
             session.Consumed = true;
+
+            // Supersede any stale pending request from the same device so the UI never shows duplicate prompts.
+            foreach (var old in _pendingRequests.Values.Where(r =>
+                         r.Status == "Pending" &&
+                         ((!string.IsNullOrEmpty(cleanClientId) && string.Equals(r.ClientId, cleanClientId, StringComparison.Ordinal)) ||
+                          (existingMatch is not null && string.Equals(r.ReplaceDeviceId, existingMatch.Id, StringComparison.Ordinal)))))
+            {
+                old.Status = "Rejected";
+            }
+
             created = new PendingPairRequest
             {
                 RequestId = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)),
                 DeviceName = cleanName,
+                ClientId = cleanClientId,
+                ClientIp = cleanIp,
+                ReplaceDeviceId = existingMatch?.Id,
                 RequestedUtc = DateTimeOffset.UtcNow,
                 Status = "Pending"
             };
@@ -166,24 +188,45 @@ public sealed class BondManager
             if (!_pendingRequests.TryGetValue(requestId, out var req) || req.Status != "Pending")
                 return new BondApprovalResult { Success = false, Error = "Pairing request not found or already handled." };
 
-            if (_devices.Count >= MaxBondedDevices)
+            BondedDevice? existingTarget = null;
+            if (!string.IsNullOrEmpty(req.ReplaceDeviceId))
+                existingTarget = _devices.FirstOrDefault(d => d.Id == req.ReplaceDeviceId);
+
+            if (existingTarget is null && _devices.Count >= MaxBondedDevices)
                 return new BondApprovalResult { Success = false, Error = $"Maximum {MaxBondedDevices} paired devices reached." };
 
             var secretBytes = RandomNumberGenerator.GetBytes(32);
             rawSecret = Base64UrlEncode(secretBytes);
             var tokenHash = ComputeTokenHashBase64(rawSecret);
 
-            createdDevice = new BondedDevice
+            if (existingTarget is not null)
             {
-                Id = Guid.NewGuid().ToString("N")[..12],
-                Name = req.DeviceName,
-                TokenHashBase64 = tokenHash,
-                CreatedUtc = DateTimeOffset.UtcNow,
-                LastSeenUtc = DateTimeOffset.UtcNow,
-                IsDefault = _devices.Count == 0
-            };
+                existingTarget.Name = req.DeviceName;
+                existingTarget.TokenHashBase64 = tokenHash;
+                if (!string.IsNullOrEmpty(req.ClientId))
+                    existingTarget.ClientId = req.ClientId;
+                if (!string.IsNullOrEmpty(req.ClientIp))
+                    existingTarget.LastIp = req.ClientIp;
+                existingTarget.LastSeenUtc = DateTimeOffset.UtcNow;
+                createdDevice = existingTarget;
+            }
+            else
+            {
+                createdDevice = new BondedDevice
+                {
+                    Id = Guid.NewGuid().ToString("N")[..12],
+                    Name = req.DeviceName,
+                    TokenHashBase64 = tokenHash,
+                    ClientId = req.ClientId,
+                    LastIp = req.ClientIp,
+                    CreatedUtc = DateTimeOffset.UtcNow,
+                    LastSeenUtc = DateTimeOffset.UtcNow,
+                    IsDefault = _devices.Count == 0
+                };
 
-            _devices.Add(createdDevice);
+                _devices.Add(createdDevice);
+            }
+
             req.Status = "Approved";
             req.IssuedDeviceId = createdDevice.Id;
             req.IssuedSecret = rawSecret;
@@ -210,7 +253,7 @@ public sealed class BondManager
         StateChanged?.Invoke();
     }
 
-    public BondedDevice? ValidateBearerToken(string? rawSecret)
+    public BondedDevice? ValidateBearerToken(string? rawSecret, string? clientIp = null)
     {
         if (string.IsNullOrWhiteSpace(rawSecret))
             return null;
@@ -219,24 +262,13 @@ public sealed class BondManager
 
         lock (_sync)
         {
-            foreach (var dev in _devices)
+            var dev = FindDeviceByTokenHashLocked(candidateHash);
+            if (dev is not null)
             {
-                byte[] storedHash;
-                try
-                {
-                    storedHash = Convert.FromBase64String(dev.TokenHashBase64);
-                }
-                catch (FormatException)
-                {
-                    continue;
-                }
-
-                if (storedHash.Length == candidateHash.Length &&
-                    CryptographicOperations.FixedTimeEquals(storedHash, candidateHash))
-                {
-                    dev.LastSeenUtc = DateTimeOffset.UtcNow;
-                    return CloneDevice(dev);
-                }
+                dev.LastSeenUtc = DateTimeOffset.UtcNow;
+                if (!string.IsNullOrWhiteSpace(clientIp))
+                    dev.LastIp = clientIp.Trim();
+                return CloneDevice(dev);
             }
         }
 
@@ -381,11 +413,73 @@ public sealed class BondManager
         return trimmed.Length > 40 ? trimmed[..40] : trimmed;
     }
 
+    private BondedDevice? FindMatchingDeviceLocked(string cleanName, string? clientId, string? clientIp, string? existingSecret)
+    {
+        if (!string.IsNullOrWhiteSpace(existingSecret))
+        {
+            var candidateHash = SHA256.HashData(Encoding.UTF8.GetBytes(existingSecret.Trim()));
+            var bySecret = FindDeviceByTokenHashLocked(candidateHash);
+            if (bySecret is not null)
+                return bySecret;
+        }
+
+        if (!string.IsNullOrEmpty(clientId))
+        {
+            var byClient = _devices.FirstOrDefault(d => string.Equals(d.ClientId, clientId, StringComparison.Ordinal));
+            if (byClient is not null)
+                return byClient;
+        }
+
+        if (!string.IsNullOrEmpty(clientIp))
+        {
+            var byIpAndName = _devices.FirstOrDefault(d =>
+                string.Equals(d.LastIp, clientIp, StringComparison.Ordinal) &&
+                string.Equals(d.Name, cleanName, StringComparison.OrdinalIgnoreCase));
+            if (byIpAndName is not null)
+                return byIpAndName;
+        }
+
+        return null;
+    }
+
+    private BondedDevice? FindDeviceByTokenHashLocked(byte[] candidateHash)
+    {
+        foreach (var dev in _devices)
+        {
+            byte[] storedHash;
+            try
+            {
+                storedHash = Convert.FromBase64String(dev.TokenHashBase64);
+            }
+            catch (FormatException)
+            {
+                continue;
+            }
+
+            if (storedHash.Length == candidateHash.Length &&
+                CryptographicOperations.FixedTimeEquals(storedHash, candidateHash))
+            {
+                return dev;
+            }
+        }
+        return null;
+    }
+
+    private static string? NormalizeOptionalTag(string? value, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        var trimmed = value.Trim();
+        return trimmed.Length > maxLen ? trimmed[..maxLen] : trimmed;
+    }
+
     private static BondedDevice CloneDevice(BondedDevice d) => new()
     {
         Id = d.Id,
         Name = d.Name,
         TokenHashBase64 = d.TokenHashBase64,
+        ClientId = d.ClientId,
+        LastIp = d.LastIp,
         CreatedUtc = d.CreatedUtc,
         LastSeenUtc = d.LastSeenUtc,
         IsDefault = d.IsDefault

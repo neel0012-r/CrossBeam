@@ -218,6 +218,52 @@ public sealed partial class HomePage : Page
         }
     }
 
+    private async void QrHelpBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var snap = WorkerClient.Instance.LatestState;
+        string lanIp = string.IsNullOrWhiteSpace(snap.LanIp) ? "192.168.8.66" : snap.LanIp;
+        string mdns = string.IsNullOrWhiteSpace(snap.MdnsHost) ? "your-pc.local" : snap.MdnsHost;
+        int port = snap.Port > 0 ? snap.Port : 58921;
+
+        var body = new StackPanel { Spacing = 10 };
+        body.Children.Add(new TextBlock
+        {
+            Text = "Both options connect to the same PC. The only difference is how your phone finds your PC's address.",
+            TextWrapping = TextWrapping.Wrap,
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
+        });
+
+        body.Children.Add(new TextBlock { Text = "1. Direct Wi-Fi QR (default)", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        body.Children.Add(new TextBlock
+        {
+            Text = $"Encodes your PC's local IP directly (e.g. http://{lanIp}:{port}/...).\n• Pros: Opens instantly on any Android phone, iPhone, hotspot, or router with no DNS delay.\n• Con: If your PC's IP changes after a router restart or Wi-Fi switch, scan a fresh QR to reconnect.",
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        body.Children.Add(new TextBlock { Text = "2. .local Auto-IP QR (toggle on)", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        body.Children.Add(new TextBlock
+        {
+            Text = $"Encodes your PC's mDNS hostname (e.g. http://{mdns}:{port}/...).\n• Pros: If your PC's Wi-Fi IP changes, a saved Home Screen shortcut finds the new address automatically.\n• Con: Some routers, office networks, and older Android devices block or slow down multicast .local traffic.",
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        body.Children.Add(new TextBlock { Text = "Which one to use", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold });
+        body.Children.Add(new TextBlock
+        {
+            Text = "• For a fast, reliable first scan on any network, keep Direct Wi-Fi QR (default).\n• For a saved shortcut that auto-tracks your home Wi-Fi or iPhone when your router allows .local, turn on .local Auto-IP QR.",
+            TextWrapping = TextWrapping.Wrap
+        });
+
+        var dlg = new ContentDialog
+        {
+            Title = "Direct Wi-Fi QR vs .local Auto-IP QR",
+            Content = new ScrollViewer { MaxHeight = 420, Content = body },
+            CloseButtonText = "Got it",
+            XamlRoot = XamlRoot
+        };
+        await dlg.ShowAsync();
+    }
+
     private void RawIpToggle_Toggled(object sender, RoutedEventArgs e)
     {
         if (!_initialized) return;

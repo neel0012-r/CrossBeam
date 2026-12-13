@@ -25,6 +25,11 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
     private const uint WM_PROXIMITY_HIDE = Win32Interop.WM_APP + 11;
     private const nint WatchdogTimerId = 201;
 
+    private static readonly short CfInetUrlW = unchecked((short)Win32Interop.RegisterClipboardFormatW("UniformResourceLocatorW"));
+    private static readonly short CfInetUrlA = unchecked((short)Win32Interop.RegisterClipboardFormatW("UniformResourceLocator"));
+    private static readonly short CfFileGroupDescW = unchecked((short)Win32Interop.RegisterClipboardFormatW("FileGroupDescriptorW"));
+    private static readonly short CfFileContents = unchecked((short)Win32Interop.RegisterClipboardFormatW("FileContents"));
+
     private static bool _classRegistered;
     private readonly Win32Interop.WndProcDelegate _wndProc;
     private readonly Win32Interop.LowLevelMouseProc _mouseHookProc;
@@ -98,8 +103,12 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         var monitors = Win32Interop.GetMonitorWorkAreas();
         _monitorRect = MonitorEdgeLocator.SelectOutermostMonitor(monitors, settings.Edge);
 
-        uint dpi = Win32Interop.GetDpiForWindow(_hwnd);
-        _dpiScale = dpi >= 96 ? Math.Clamp(dpi / 96.0, 1.0, 3.0) : 1.0;
+        _dpiScale = Win32Interop.GetMonitorDpiScale(_monitorRect);
+        if (_dpiScale <= 1.0)
+        {
+            uint dpi = Win32Interop.GetDpiForWindow(_hwnd);
+            if (dpi >= 96) _dpiScale = Math.Clamp(dpi / 96.0, 1.0, 3.0);
+        }
 
         bool autoHide = Win32Interop.IsTaskbarAutoHideEnabled();
         int safeBottomPx = (int)Math.Round((autoHide ? 84 : 48) * _dpiScale);
@@ -145,18 +154,23 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         var devices = _devicesProvider();
 
         int dist = DistanceFromActiveEdge(pt);
+        bool cursorInsideBox;
         if (dist <= ExpandPx)
         {
             _pillExpanded = true;
             _pill.ExpandToPill(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, devices, _currentHint);
+            cursorInsideBox = IsPointInsideRect(pt, _pill.CurrentPillRect);
+            _pill.SetDropHoverActive(cursorInsideBox);
         }
         else
         {
             _pillExpanded = false;
+            _pill.SetDropHoverActive(false);
             _pill.ShowEdgeHandle(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, devices, _currentHint);
+            cursorInsideBox = false;
         }
 
-        var approach = ComputeExactStrip(ApproachPx + 24);
+        var approach = ComputeExactStrip(ApproachPx + (int)Math.Round(24 * _dpiScale));
         var targetPill = _pill.ComputeTargetPillRect(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, devices);
         int unionL = Math.Min(approach.Left, targetPill.Left);
         int unionT = Math.Min(approach.Top, targetPill.Top);
@@ -168,13 +182,19 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_SHOWWINDOW);
 
         Win32Interop.SetTimer(_hwnd, WatchdogTimerId, 120, nint.Zero);
-        pdwEffect = Win32Interop.DROPEFFECT_COPY;
+        pdwEffect = cursorInsideBox ? Win32Interop.DROPEFFECT_COPY : Win32Interop.DROPEFFECT_NONE;
         return 0;
     }
 
     public int DragOver(uint grfKeyState, Win32Interop.POINT pt, ref int pdwEffect)
     {
-        if (_inOleDrag && !_pillExpanded)
+        if (!_inOleDrag)
+        {
+            pdwEffect = Win32Interop.DROPEFFECT_NONE;
+            return 0;
+        }
+
+        if (!_pillExpanded)
         {
             int dist = DistanceFromActiveEdge(pt);
             if (dist <= ExpandPx)
@@ -183,13 +203,19 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                 var settings = _settingsProvider();
                 _pill.ExpandToPill(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, _devicesProvider(), _currentHint);
             }
-        }
-        else if (_pillExpanded)
-        {
-            _pill.UpdateHover(pt, _currentHint);
+            else
+            {
+                pdwEffect = Win32Interop.DROPEFFECT_NONE;
+                return 0;
+            }
         }
 
-        pdwEffect = Win32Interop.DROPEFFECT_COPY;
+        bool insideBox = IsPointInsideRect(pt, _pill.CurrentPillRect);
+        _pill.SetDropHoverActive(insideBox);
+        if (insideBox)
+            _pill.UpdateHover(pt, _currentHint);
+
+        pdwEffect = insideBox ? Win32Interop.DROPEFFECT_COPY : Win32Interop.DROPEFFECT_NONE;
         return 0;
     }
 
@@ -204,6 +230,16 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
     public int Drop(IDataObject pDataObj, uint grfKeyState, Win32Interop.POINT pt, ref int pdwEffect)
     {
+        bool insideBox = _pill.IsExpanded && IsPointInsideRect(pt, _pill.CurrentPillRect);
+        if (!insideBox)
+        {
+            DisarmAndHideAll(smoothPill: true);
+            pdwEffect = Win32Interop.DROPEFFECT_NONE;
+            if (_settingsProvider().TrimIdleMemory)
+                Win32Interop.TrimWorkingSet();
+            return 0;
+        }
+
         var targets = _pill.ResolveDropTargetIds(pt);
         DisarmAndHideAll(smoothPill: false);
 
@@ -222,6 +258,9 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             Win32Interop.TrimWorkingSet();
         return 0;
     }
+
+    private static bool IsPointInsideRect(Win32Interop.POINT pt, WorkAreaRect r) =>
+        r.Width > 0 && r.Height > 0 && pt.x >= r.Left && pt.x <= r.Right && pt.y >= r.Top && pt.y <= r.Bottom;
 
     private WorkAreaRect ComputeExactStrip(int depthPx) =>
         _activeSide switch
@@ -276,14 +315,22 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             hint = "Files";
             return true;
         }
-        if (HasFormat(dataObj, (short)Win32Interop.CF_UNICODETEXT) || HasFormat(dataObj, (short)Win32Interop.CF_TEXT))
+        if (HasFormat(dataObj, (short)Win32Interop.CF_UNICODETEXT) ||
+            HasFormat(dataObj, (short)Win32Interop.CF_TEXT) ||
+            (CfInetUrlW != 0 && HasFormat(dataObj, CfInetUrlW)) ||
+            (CfInetUrlA != 0 && HasFormat(dataObj, CfInetUrlA)))
         {
             hint = "Text / Link";
             return true;
         }
-        if (HasFormat(dataObj, (short)Win32Interop.CF_DIB))
+        if (HasFormat(dataObj, (short)Win32Interop.CF_DIB) || HasFormat(dataObj, (short)Win32Interop.CF_DIBV5))
         {
             hint = "Image";
+            return true;
+        }
+        if (CfFileGroupDescW != 0 && CfFileContents != 0 && HasFormat(dataObj, CfFileGroupDescW))
+        {
+            hint = "File";
             return true;
         }
         hint = "";
@@ -297,9 +344,50 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             cfFormat = format,
             dwAspect = DVASPECT.DVASPECT_CONTENT,
             lindex = -1,
-            tymed = TYMED.TYMED_HGLOBAL
+            tymed = TYMED.TYMED_HGLOBAL | TYMED.TYMED_ISTREAM
         };
-        return dataObj.QueryGetData(ref fmt) == 0;
+        if (dataObj.QueryGetData(ref fmt) == 0)
+            return true;
+
+        var alt = new FORMATETC
+        {
+            cfFormat = format,
+            dwAspect = DVASPECT.DVASPECT_CONTENT,
+            lindex = 0,
+            tymed = TYMED.TYMED_HGLOBAL | TYMED.TYMED_ISTREAM
+        };
+        return dataObj.QueryGetData(ref alt) == 0;
+    }
+
+    private static byte[]? TryGetFormatBytes(IDataObject dataObj, short format, int lindex = -1)
+    {
+        var fmt = new FORMATETC
+        {
+            cfFormat = format,
+            dwAspect = DVASPECT.DVASPECT_CONTENT,
+            lindex = lindex,
+            tymed = TYMED.TYMED_HGLOBAL | TYMED.TYMED_ISTREAM
+        };
+        if (dataObj.QueryGetData(ref fmt) != 0)
+            return null;
+
+        dataObj.GetData(ref fmt, out var med);
+        try
+        {
+            if (med.tymed == TYMED.TYMED_HGLOBAL && med.unionmember != nint.Zero)
+                return Win32Interop.ReadHGlobalBytes(med.unionmember);
+            if (med.tymed == TYMED.TYMED_ISTREAM && med.unionmember != nint.Zero)
+            {
+                var streamObj = Marshal.GetObjectForIUnknown(med.unionmember) as IStream;
+                return Win32Interop.ReadIStreamBytes(streamObj);
+            }
+        }
+        catch { }
+        finally
+        {
+            Win32Interop.ReleaseStgMedium(ref med);
+        }
+        return null;
     }
 
     private static DropPayload ExtractPayload(IDataObject dataObj)
@@ -315,63 +403,85 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             if (payload.FilePaths.Count > 0) return payload;
         }
 
-        var dibFmt = new FORMATETC { cfFormat = (short)Win32Interop.CF_DIB, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL };
-        if (dataObj.QueryGetData(ref dibFmt) == 0)
+        // Virtual browser/archive single-file drop (FileGroupDescriptorW + FileContents)
+        if (CfFileGroupDescW != 0 && CfFileContents != 0)
         {
-            dataObj.GetData(ref dibFmt, out var med);
-            try
+            var fgd = TryGetFormatBytes(dataObj, CfFileGroupDescW);
+            var content = TryGetFormatBytes(dataObj, CfFileContents, lindex: 0);
+            if (fgd is not null && fgd.Length >= 76 && content is not null && content.Length > 0)
             {
-                nint ptr = Win32Interop.GlobalLock(med.unionmember);
-                if (ptr != nint.Zero)
+                int nameOffset = 76; // FILEDESCRIPTORW.cFileName starts at byte 76 (after 4-byte count + 72 bytes metadata)
+                int nameBytes = Math.Min(520, Math.Max(0, fgd.Length - nameOffset));
+                string rawName = System.Text.Encoding.Unicode.GetString(fgd, nameOffset, nameBytes).Split('\0')[0].Trim();
+                if (!string.IsNullOrWhiteSpace(rawName))
                 {
                     try
                     {
-                        int sz = checked((int)Win32Interop.GlobalSize(med.unionmember));
-                        if (sz > 40)
-                        {
-                            var rawDib = new byte[sz];
-                            Marshal.Copy(ptr, rawDib, 0, sz);
-                            payload.ImageBmpBytes = Win32Interop.WrapDibAsBmp(rawDib);
-                        }
+                        string tempDir = Path.Combine(AppPaths.StagingDirectory, "BrowserDrop");
+                        Directory.CreateDirectory(tempDir);
+                        string safe = Core.Security.FilenameSanitizer.SanitizeFileName(rawName);
+                        string tempFile = Path.Combine(tempDir, $"{Guid.NewGuid():N}_{safe}");
+                        File.WriteAllBytes(tempFile, content);
+                        payload.FilePaths.Add(tempFile);
+                        return payload;
                     }
-                    finally { Win32Interop.GlobalUnlock(med.unionmember); }
+                    catch { }
                 }
             }
-            finally { Win32Interop.ReleaseStgMedium(ref med); }
-            if (payload.ImageBmpBytes is not null) return payload;
         }
 
-        var uniFmt = new FORMATETC { cfFormat = (short)Win32Interop.CF_UNICODETEXT, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL };
-        if (dataObj.QueryGetData(ref uniFmt) == 0)
+        var dibBytes = TryGetFormatBytes(dataObj, (short)Win32Interop.CF_DIB);
+        if (dibBytes is not null && dibBytes.Length > 40)
         {
-            dataObj.GetData(ref uniFmt, out var med);
-            try
-            {
-                nint ptr = Win32Interop.GlobalLock(med.unionmember);
-                if (ptr != nint.Zero)
-                {
-                    try { payload.Text = Marshal.PtrToStringUni(ptr); }
-                    finally { Win32Interop.GlobalUnlock(med.unionmember); }
-                }
-            }
-            finally { Win32Interop.ReleaseStgMedium(ref med); }
-            if (!string.IsNullOrWhiteSpace(payload.Text)) return payload;
+            payload.ImageBmpBytes = Win32Interop.WrapDibAsBmp(dibBytes);
+            return payload;
         }
 
-        var ansiFmt = new FORMATETC { cfFormat = (short)Win32Interop.CF_TEXT, dwAspect = DVASPECT.DVASPECT_CONTENT, lindex = -1, tymed = TYMED.TYMED_HGLOBAL };
-        if (dataObj.QueryGetData(ref ansiFmt) == 0)
+        var uniBytes = TryGetFormatBytes(dataObj, (short)Win32Interop.CF_UNICODETEXT);
+        if (uniBytes is not null && uniBytes.Length >= 2)
         {
-            dataObj.GetData(ref ansiFmt, out var med);
-            try
+            var txt = System.Text.Encoding.Unicode.GetString(uniBytes).TrimEnd('\0');
+            if (!string.IsNullOrWhiteSpace(txt))
             {
-                nint ptr = Win32Interop.GlobalLock(med.unionmember);
-                if (ptr != nint.Zero)
+                payload.Text = txt;
+                return payload;
+            }
+        }
+
+        if (CfInetUrlW != 0)
+        {
+            var urlW = TryGetFormatBytes(dataObj, CfInetUrlW);
+            if (urlW is not null && urlW.Length >= 2)
+            {
+                var u = System.Text.Encoding.Unicode.GetString(urlW).TrimEnd('\0');
+                if (!string.IsNullOrWhiteSpace(u))
                 {
-                    try { payload.Text = Marshal.PtrToStringAnsi(ptr); }
-                    finally { Win32Interop.GlobalUnlock(med.unionmember); }
+                    payload.Text = u;
+                    return payload;
                 }
             }
-            finally { Win32Interop.ReleaseStgMedium(ref med); }
+        }
+
+        var ansiBytes = TryGetFormatBytes(dataObj, (short)Win32Interop.CF_TEXT);
+        if (ansiBytes is not null && ansiBytes.Length > 0)
+        {
+            var txt = System.Text.Encoding.Default.GetString(ansiBytes).TrimEnd('\0');
+            if (!string.IsNullOrWhiteSpace(txt))
+            {
+                payload.Text = txt;
+                return payload;
+            }
+        }
+
+        if (CfInetUrlA != 0)
+        {
+            var urlA = TryGetFormatBytes(dataObj, CfInetUrlA);
+            if (urlA is not null && urlA.Length > 0)
+            {
+                var u = System.Text.Encoding.Default.GetString(urlA).TrimEnd('\0');
+                if (!string.IsNullOrWhiteSpace(u))
+                    payload.Text = u;
+            }
         }
 
         return payload;
@@ -457,6 +567,9 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                 }
 
                 var info = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                if ((info.flags & Win32Interop.LLMHF_INJECTED) != 0)
+                    return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+
                 if (!_leftDown)
                 {
                     // Re-latch if LBUTTON is physically held during movement after DragLeave/focus transition
@@ -567,11 +680,12 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                 return nint.Zero;
 
             _triggerArmed = true;
-            var strip = ComputeExactStrip(ApproachPx + 12);
+            var strip = ComputeExactStrip(ApproachPx + (int)Math.Round(12 * _dpiScale));
             Win32Interop.SetWindowPos(
                 _hwnd, Win32Interop.HWND_TOPMOST,
                 strip.Left, strip.Top, strip.Width, strip.Height,
                 Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_SHOWWINDOW);
+            Win32Interop.SendZeroMouseMove();
             Win32Interop.SetTimer(_hwnd, WatchdogTimerId, 120, nint.Zero);
             return nint.Zero;
         }

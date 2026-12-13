@@ -29,6 +29,19 @@ public sealed class WebAssetsTests
             {
                 Assert.DoesNotContain("https://", text, StringComparison.OrdinalIgnoreCase);
                 Assert.DoesNotContain("http://", text, StringComparison.OrdinalIgnoreCase);
+                Assert.Contains("id=\"galleryInput\"", text, StringComparison.Ordinal);
+                Assert.Contains("id=\"fileInput\"", text, StringComparison.Ordinal);
+                Assert.Contains("id=\"cameraInput\"", text, StringComparison.Ordinal);
+                Assert.Contains("id=\"videoInput\"", text, StringComparison.Ordinal);
+                Assert.Contains("id=\"cameraChoice\"", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("new DataTransfer", text, StringComparison.Ordinal);
+            }
+            if (file == "app.js")
+            {
+                Assert.Contains("galleryInput", text, StringComparison.Ordinal);
+                Assert.Contains("videoInput", text, StringComparison.Ordinal);
+                Assert.Contains("/manifest.json?bond=", text, StringComparison.Ordinal);
+                Assert.DoesNotContain("Clipboard permission denied", text, StringComparison.Ordinal);
             }
             if (file == "manifest.json")
             {

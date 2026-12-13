@@ -198,11 +198,13 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
             try
             {
                 tcpClient.NoDelay = true;
+                string? remoteIp = null;
                 if (tcpClient.Client.RemoteEndPoint is IPEndPoint remote)
                 {
                     if (!LanAddressResolver.IsPrivateLanOrLoopback(remote.Address))
                         return;
-                    _lastRemoteClient = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4().ToString() : remote.Address.ToString();
+                    remoteIp = remote.Address.IsIPv4MappedToIPv6 ? remote.Address.MapToIPv4().ToString() : remote.Address.ToString();
+                    _lastRemoteClient = remoteIp;
                     Interlocked.Increment(ref _totalConnections);
                     ClientTrafficObserved?.Invoke();
                 }
@@ -238,7 +240,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                 }
                 if (method == "GET" && path == "/manifest.json")
                 {
-                    await ServeEmbeddedAssetAsync(stream, "manifest.json", "application/manifest+json; charset=utf-8", serverCt).ConfigureAwait(false);
+                    await ServeManifestAsync(stream, query, serverCt).ConfigureAwait(false);
                     return;
                 }
                 if (method == "GET" && path is "/icon-192.png" or "/icon-512.png" or "/apple-touch-icon.png")
@@ -254,7 +256,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
 
                 if (method == "POST" && path == "/api/pair/request")
                 {
-                    await HandlePairRequestAsync(stream, headers, preBufferedBody, serverCt).ConfigureAwait(false);
+                    await HandlePairRequestAsync(stream, headers, preBufferedBody, remoteIp, serverCt).ConfigureAwait(false);
                     return;
                 }
                 if (method == "GET" && path == "/api/pair/status")
@@ -265,7 +267,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
 
                 // Authenticated routes below
                 var token = ExtractBearerToken(headers, query);
-                var device = _bonds.ValidateBearerToken(token);
+                var device = _bonds.ValidateBearerToken(token, remoteIp);
                 if (device is null)
                 {
                     await WriteJsonAsync(stream, 401, "Unauthorized", new { error = "Invalid or missing bond token" }, serverCt).ConfigureAwait(false);
@@ -354,6 +356,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
         Stream stream,
         Dictionary<string, string> headers,
         byte[] preBuffered,
+        string? remoteIp,
         CancellationToken ct)
     {
         var bodyBytes = await ReadFixedBodyAsync(stream, headers, preBuffered, 16 * 1024, ct).ConfigureAwait(false);
@@ -368,8 +371,10 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
             using var doc = JsonDocument.Parse(bodyBytes);
             var code = doc.RootElement.TryGetProperty("code", out var cProp) ? cProp.GetString() : null;
             var deviceName = doc.RootElement.TryGetProperty("deviceName", out var nProp) ? nProp.GetString() : null;
+            var clientId = doc.RootElement.TryGetProperty("clientId", out var cidProp) ? cidProp.GetString() : null;
+            var existingSecret = doc.RootElement.TryGetProperty("existingSecret", out var esProp) ? esProp.GetString() : null;
 
-            var req = _bonds.SubmitPairingRequest(code, deviceName);
+            var req = _bonds.SubmitPairingRequest(code, deviceName, clientId, remoteIp, existingSecret);
             if (req is null)
             {
                 await WriteJsonAsync(stream, 403, "Forbidden", new { error = "Pairing code invalid, expired, or device limit reached (max 3)." }, ct).ConfigureAwait(false);
@@ -977,6 +982,45 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                     dead.Dispose();
             }
         }
+    }
+
+    private static async Task ServeManifestAsync(Stream stream, Dictionary<string, string> query, CancellationToken ct)
+    {
+        if (!query.TryGetValue("bond", out var bondToken) || string.IsNullOrWhiteSpace(bondToken))
+        {
+            await ServeEmbeddedAssetAsync(stream, "manifest.json", "application/manifest+json; charset=utf-8", ct).ConfigureAwait(false);
+            return;
+        }
+
+        var asm = Assembly.GetExecutingAssembly();
+        var resourceName = asm.GetManifestResourceNames()
+            .FirstOrDefault(n => n.EndsWith(".manifest.json", StringComparison.OrdinalIgnoreCase));
+
+        if (resourceName is null)
+        {
+            await WriteSimpleResponseAsync(stream, 404, "Not Found", "text/plain", Encoding.UTF8.GetBytes("Asset not found"), ct).ConfigureAwait(false);
+            return;
+        }
+
+        await using var rs = asm.GetManifestResourceStream(resourceName)!;
+        using var doc = await JsonDocument.ParseAsync(rs, cancellationToken: ct).ConfigureAwait(false);
+
+        using var ms = new MemoryStream();
+        await using (var writer = new Utf8JsonWriter(ms, new JsonWriterOptions { Indented = true }))
+        {
+            writer.WriteStartObject();
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.NameEquals("start_url") || prop.NameEquals("scope"))
+                    continue;
+                prop.WriteTo(writer);
+            }
+            writer.WriteString("scope", "/");
+            writer.WriteString("start_url", "/#bond=" + Uri.EscapeDataString(bondToken.Trim()));
+            writer.WriteEndObject();
+        }
+
+        await WriteSimpleResponseAsync(stream, 200, "OK", "application/manifest+json; charset=utf-8", ms.ToArray(), ct).ConfigureAwait(false);
     }
 
     private static async Task ServeEmbeddedAssetAsync(Stream stream, string fileName, string contentType, CancellationToken ct)

@@ -5,10 +5,10 @@
   --border: rgba(255, 255, 255, 0.08);
   --text: #eef2f7;
   --muted: #8b95a7;
-  --accent: #0ea5e9;
-  --ok: #22c55e;
-  --warn: #f59e0b;
-  --danger: #ef4444;
+  --accent: #6c68ff;
+  --ok: #2fd68a;
+  --warn: #f5b94c;
+  --danger: #ff6b7a;
   --radius: 12px;
 }
 
@@ -152,6 +152,11 @@ html, body {
   border-color: var(--accent);
 }
 
+.textarea-paste-cue {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(14, 165, 233, 0.25);
+}
+
 .textarea {
   resize: vertical;
   min-height: 58px;
@@ -187,31 +192,86 @@ html, body {
 
 .action-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 10px;
 }
 
 .action-btn {
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 8px;
-  padding: 11px 12px;
-  border-radius: 9px;
+  min-height: 82px;
+  padding: 12px 6px;
+  border-radius: 11px;
   background: var(--surface-2);
   border: 1px solid var(--border);
   font-size: 13px;
   font-weight: 600;
+  font-family: inherit;
   color: var(--text);
+  text-align: center;
   cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
-.action-btn:active { opacity: 0.85; }
+.action-btn svg {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  color: #38bdf8;
+}
+
+.action-btn:active {
+  transform: scale(0.97);
+  opacity: 0.9;
+}
 
 .action-btn-primary {
   background: #0284c7;
   border-color: transparent;
   color: #fff;
+}
+
+.action-btn-primary svg {
+  color: #fff;
+}
+
+.action-btn[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+
+.choice-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.choice svg {
+  width: 18px;
+  height: 18px;
+  color: #38bdf8;
+}
+
+.choice:active {
+  transform: scale(0.97);
 }
 
 .btn {
@@ -228,7 +288,7 @@ html, body {
 .btn-sm { padding: 6px 11px; font-size: 12px; }
 
 .btn-primary {
-  background: #0284c7;
+  background: var(--accent);
   color: #fff;
 }
 
@@ -358,7 +418,7 @@ html, body {
   border: 1px solid var(--border);
 }
 
-.dir-in { color: #38bdf8; }
+.dir-in { color: #8b87ff; }
 .dir-out { color: #a7f3d0; }
 
 .pocket-text {
@@ -439,9 +499,11 @@ html, body {
 
 .empty-state {
   text-align: center;
-  padding: 20px 10px;
+  padding: 22px 14px;
   color: var(--muted);
   font-size: 13px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
 }
 
 .toast {

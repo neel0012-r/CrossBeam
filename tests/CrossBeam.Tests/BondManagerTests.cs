@@ -146,4 +146,57 @@ public sealed class BondManagerTests
             Directory.Delete(Path.GetDirectoryName(path)!, true);
         }
     }
+
+    [Fact]
+    public async Task SameDeviceRePair_ByClientIdOrSameIpAndName_ReplacesSlotEvenAtLimit()
+    {
+        var path = CreateTempBondsPath();
+        try
+        {
+            var mgr = new BondManager(path, new DpapiSecretProtector());
+
+            var s1 = mgr.CreatePairingSession();
+            var r1 = mgr.SubmitPairingRequest(s1.Code, "iPhone", clientId: "cid-ios-1", clientIp: "192.168.1.50")!;
+            var a1 = await mgr.ApprovePendingRequestAsync(r1.RequestId);
+            Assert.True(a1.Success);
+
+            var s2 = mgr.CreatePairingSession();
+            var r2 = mgr.SubmitPairingRequest(s2.Code, "Pixel", clientId: "cid-and-2", clientIp: "192.168.1.51")!;
+            Assert.True((await mgr.ApprovePendingRequestAsync(r2.RequestId)).Success);
+
+            var s3 = mgr.CreatePairingSession();
+            var r3 = mgr.SubmitPairingRequest(s3.Code, "iPad", clientId: "cid-ios-3", clientIp: "192.168.1.52")!;
+            Assert.True((await mgr.ApprovePendingRequestAsync(r3.RequestId)).Success);
+
+            Assert.Equal(3, mgr.GetDevices().Count);
+
+            // Re-pair same device by clientId at 3/3 limit
+            var sRe1 = mgr.CreatePairingSession();
+            var rRe1 = mgr.SubmitPairingRequest(sRe1.Code, "iPhone", clientId: "cid-ios-1", clientIp: "192.168.1.50");
+            Assert.NotNull(rRe1);
+            var aRe1 = await mgr.ApprovePendingRequestAsync(rRe1!.RequestId);
+            Assert.True(aRe1.Success);
+            Assert.Equal(3, mgr.GetDevices().Count);
+            Assert.Null(mgr.ValidateBearerToken(a1.RawSecret));
+            Assert.NotNull(mgr.ValidateBearerToken(aRe1.RawSecret));
+
+            // Re-pair same device from isolated A2HS storage (no clientId, same IP + same Name) at 3/3 limit
+            var sRe2 = mgr.CreatePairingSession();
+            var rRe2 = mgr.SubmitPairingRequest(sRe2.Code, "iPhone", clientId: "cid-a2hs-new", clientIp: "192.168.1.50");
+            Assert.NotNull(rRe2);
+            var aRe2 = await mgr.ApprovePendingRequestAsync(rRe2!.RequestId);
+            Assert.True(aRe2.Success);
+            Assert.Equal(3, mgr.GetDevices().Count);
+            Assert.Null(mgr.ValidateBearerToken(aRe1.RawSecret));
+            Assert.NotNull(mgr.ValidateBearerToken(aRe2.RawSecret));
+
+            // Genuinely new 4th device must still be rejected
+            var s4 = mgr.CreatePairingSession();
+            Assert.Null(mgr.SubmitPairingRequest(s4.Code, "Other Phone", clientId: "cid-new-4", clientIp: "192.168.1.99"));
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, true);
+        }
+    }
 }

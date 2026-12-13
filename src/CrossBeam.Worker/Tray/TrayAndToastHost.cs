@@ -141,6 +141,7 @@ internal sealed class TrayAndToastHost : IDisposable
 
             case Win32Interop.WM_DISPLAYCHANGE:
             case Win32Interop.WM_DPICHANGED:
+            case Win32Interop.WM_SETTINGCHANGE:
                 DisplayGeometryChanged?.Invoke();
                 return nint.Zero;
 
