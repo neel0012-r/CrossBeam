@@ -169,7 +169,7 @@ footer .r{margin-left:auto;display:flex;gap:1.5rem}
 <svg id="bm" aria-hidden="true"><path d=""/></svg>
 
 <header><div class="nav">
-  <a class="brand" href="#top"><img src="./favicon.png" alt="CrossBeam" width="30" height="30">CrossBeam <span class="ver" id="navVerBadge">v1.1.0</span></a>
+  <a class="brand" href="#top"><img src="./favicon.png" alt="CrossBeam" width="30" height="30">CrossBeam <span class="ver" id="navVerBadge">v1.1.1</span></a>
   <a class="l" href="#how">How it works</a><a class="l" href="#why">Why it’s light</a><a class="l" href="#whats-new">What’s new</a><a class="l" href="#faq">Questions</a>
   <a class="btn sm" id="navDlBtn" href="https://github.com/neel0012-r/CrossBeam/releases/latest/download/CrossBeamSetup.exe" rel="noopener">Download</a>
 </div></header>
@@ -184,10 +184,10 @@ footer .r{margin-left:auto;display:flex;gap:1.5rem}
     </h1>
     <p class="sub">CrossBeam sends files, folders, photos and clipboard text from Windows to your phone over your own Wi-Fi. No cloud, no account, no app to install on the phone.</p>
     <div class="cta">
-      <a class="btn blue" id="heroDlBtn" href="https://github.com/neel0012-r/CrossBeam/releases/latest/download/CrossBeamSetup.exe" rel="noopener">Download v1.1.0 for Windows</a>
+      <a class="btn blue" id="heroDlBtn" href="https://github.com/neel0012-r/CrossBeam/releases/latest/download/CrossBeamSetup.exe" rel="noopener">Download v1.1.1 for Windows</a>
       <a class="t" href="https://github.com/neel0012-r/CrossBeam" rel="noopener">View the source on GitHub</a>
     </div>
-    <p class="meta" id="heroMeta">Version 1.1.0 · Windows 10 and 11, free and open source.</p>
+    <p class="meta" id="heroMeta">Version 1.1.1 · Windows 10 and 11, free and open source.</p>
     <p id="hint" aria-live="polite"><i></i><span>The file in the headline is live. Pick it up and drop it on the blue edge of this window.</span></p>
   </div>
   <div class="phone" role="img" aria-label="Phone showing files arriving from the PC">
@@ -253,7 +253,7 @@ footer .r{margin-left:auto;display:flex;gap:1.5rem}
   <div class="rel-box">
     <div class="rel-head">
       <div class="rel-meta">
-        <span class="rel-pill" id="relTag">v1.1.0</span>
+        <span class="rel-pill" id="relTag">v1.1.1</span>
         <span class="rel-live" id="relStatus">Ready</span>
         <span class="muted" id="relDate">Latest release</span>
       </div>
@@ -304,20 +304,19 @@ const REPO='neel0012-r/CrossBeam';
 
 /* CROSSBEAM_SYNC_START */
 const FALLBACK_RELEASE={
-  tag_name:'v1.1.0',
-  published_at:'2026-12-13T04:18:20Z',
+  tag_name:'v1.1.1',
+  published_at:'2026-12-14T11:00:00Z',
   html_url:`https://github.com/${REPO}/releases`,
   body:[
-    'CrossBeam **v1.1.0** fixes phone uploads, iOS Home Screen persistence, browser drags, and Drop-Pill precision.',
-    '- **Phone Upload Split & HTTP Clipboard Fix:** Separate Gallery, Files, and Camera (Photo/Video) actions plus clean native Paste cue over local Wi-Fi.',
-    '- **iOS Home Screen Bookmark Persistence:** Synchronous `#bond=` manifest start URL prevents duplicate pair requests and false `3/3` limits.',
-    '- **Browser Drag + Strict Pill Targeting:** Drag text/downloads directly from Chrome/Edge, with drops accepted strictly inside the DPI-sharp Drop Pill.',
-    '- **Classic Left-Banner Setup Wizard & QR Helper:** Updated installer wizard and in-app `?` guide comparing Direct Wi-Fi QR vs `.local` Auto-IP QR.'
+    'CrossBeam **v1.1.1** fixes mouse disconnects in browser/FPS games, adds multi-monitor display selection, and introduces a flush Windows 11 edge dock.',
+    '- **Game & Pointer-Lock Fix:** Detects hidden/confined cursors via OS `GetCursorInfo` & `GetClipCursor` and removes mid-hold synthetic mouse injection so shooting or dragging in browser games like deadshot.io never disconnects your mouse.',
+    '- **Multi-Monitor Dropfield Selector:** Choose Auto (Outermost Edge), Follow Active Cursor Monitor, Primary Monitor, or a specific Display right inside Settings.',
+    '- **Flush Windows 11 Edge Dock & Drawer:** Compact frosted dock tab flush to your screen border smoothly expands into a unified dark Mica drop sidebar with clear payload badges.'
   ].join('\n'),
   assets:[
-    {name:'CrossBeamSetup.exe',size:64512},
-    {name:'CrossBeam-app.zip',size:1035196},
-    {name:'CrossBeam-win-x64.zip',size:89560927}
+    {name:'CrossBeamSetup.exe',size:65024},
+    {name:'CrossBeam-app.zip',size:1040186},
+    {name:'CrossBeam-win-x64.zip',size:89664042}
   ]
 };
 /* CROSSBEAM_SYNC_END */
@@ -341,7 +340,7 @@ function fmtDate(iso){try{return new Date(iso).toLocaleDateString(undefined,{yea
 
 function applyRelease(rel,statusLabel){
   const r=rel||FALLBACK_RELEASE;
-  const tag=r.tag_name||'v1.1.0';
+  const tag=r.tag_name||'v1.1.1';
   const assets=Array.isArray(r.assets)?r.assets:[];
   const setupA=assets.find(a=>/CrossBeamSetup\.exe$/i.test(a.name));
   const patchA=assets.find(a=>/CrossBeam-app\.zip$/i.test(a.name));

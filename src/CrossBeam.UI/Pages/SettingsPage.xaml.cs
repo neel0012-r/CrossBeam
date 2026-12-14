@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CrossBeam.Core.Edge;
 using CrossBeam.Core.Ipc;
 using CrossBeam.Core.Models;
 using CrossBeam.UI.Services;
@@ -35,7 +36,7 @@ public sealed partial class SettingsPage : Page
         {
             _wasOnline = WorkerClient.Instance.WorkerOnline;
             _lastRevision = WorkerClient.Instance.LatestState.Revision;
-            LoadFromState(WorkerClient.Instance.LatestState.Settings);
+            LoadFromState(WorkerClient.Instance.LatestState.Settings, WorkerClient.Instance.LatestState.Monitors);
             WorkerClient.Instance.StateUpdated += OnStateUpdated;
         };
         Unloaded += (_, _) =>
@@ -54,18 +55,19 @@ public sealed partial class SettingsPage : Page
             if ((cameOnline || _lastRevision != state.Revision) && !_sliderDebounceTimer.IsEnabled)
             {
                 _lastRevision = state.Revision;
-                LoadFromState(state.Settings);
+                LoadFromState(state.Settings, state.Monitors);
             }
         });
     }
 
-    private void LoadFromState(CrossBeamSettings settings)
+    private void LoadFromState(CrossBeamSettings settings, IReadOnlyList<MonitorDescriptor>? monitors = null)
     {
         _loading = true;
         _draft = settings.CloneNormalized();
 
         EnableTriggerSwitch.IsOn = _draft.EnableDragTrigger;
         EdgeSideCombo.SelectedIndex = (int)_draft.Edge;
+        PopulateMonitorCombo(monitors ?? WorkerClient.Instance.LatestState.Monitors, _draft.TargetMonitorId);
         OffsetSlider.Value = _draft.EdgeOffsetPercent;
         LengthSlider.Value = _draft.ZoneLengthPercent;
         DeliveryModeCombo.SelectedIndex = (int)_draft.DeliveryMode;
@@ -82,11 +84,42 @@ public sealed partial class SettingsPage : Page
         _loading = false;
     }
 
+    private void PopulateMonitorCombo(IReadOnlyList<MonitorDescriptor> monitors, string? selectedId)
+    {
+        TargetMonitorCombo.Items.Clear();
+        TargetMonitorCombo.Items.Add(new ComboBoxItem { Content = "Auto (Outermost edge)", Tag = MonitorEdgeLocator.MonitorModeAuto });
+        TargetMonitorCombo.Items.Add(new ComboBoxItem { Content = "Follow active cursor monitor", Tag = MonitorEdgeLocator.MonitorModeFollowCursor });
+        TargetMonitorCombo.Items.Add(new ComboBoxItem { Content = "Primary monitor", Tag = MonitorEdgeLocator.MonitorModePrimary });
+
+        foreach (var mon in monitors)
+            TargetMonitorCombo.Items.Add(new ComboBoxItem { Content = mon.DisplayName, Tag = mon.DeviceName });
+
+        string wanted = string.IsNullOrWhiteSpace(selectedId) ? MonitorEdgeLocator.MonitorModeAuto : selectedId;
+        int matchIdx = -1;
+        for (int i = 0; i < TargetMonitorCombo.Items.Count; i++)
+        {
+            if (TargetMonitorCombo.Items[i] is ComboBoxItem item &&
+                string.Equals(item.Tag as string, wanted, StringComparison.OrdinalIgnoreCase))
+            {
+                matchIdx = i;
+                break;
+            }
+        }
+        if (matchIdx < 0)
+        {
+            TargetMonitorCombo.Items.Add(new ComboBoxItem { Content = $"Saved display ({wanted.Replace(@"\\.\DISPLAY", "Display ")}) — disconnected", Tag = wanted });
+            matchIdx = TargetMonitorCombo.Items.Count - 1;
+        }
+        TargetMonitorCombo.SelectedIndex = matchIdx;
+    }
+
     private async Task SaveDraftAsync()
     {
         if (_loading || !_initialized) return;
         _draft.EnableDragTrigger = EnableTriggerSwitch.IsOn;
         _draft.Edge = (EdgeSide)Math.Clamp(EdgeSideCombo.SelectedIndex, 0, 2);
+        if (TargetMonitorCombo.SelectedItem is ComboBoxItem monItem && monItem.Tag is string monId)
+            _draft.TargetMonitorId = monId;
         _draft.EdgeOffsetPercent = (int)OffsetSlider.Value;
         _draft.ZoneLengthPercent = (int)LengthSlider.Value;
         _draft.DeliveryMode = (DeliveryMode)Math.Clamp(DeliveryModeCombo.SelectedIndex, 0, 2);

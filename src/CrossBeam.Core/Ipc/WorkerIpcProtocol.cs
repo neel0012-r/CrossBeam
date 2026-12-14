@@ -1,6 +1,7 @@
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using CrossBeam.Core.Edge;
 using CrossBeam.Core.Models;
 
 namespace CrossBeam.Core.Ipc;
@@ -113,6 +114,7 @@ public sealed class WorkerStateSnapshot
     public long TotalHttpConnections { get; set; }
     public string? LastRemoteClient { get; set; }
     public CrossBeamSettings Settings { get; set; } = new();
+    public List<MonitorDescriptor> Monitors { get; set; } = new();
     public List<BondedDevice> Devices { get; set; } = new();
     public List<PendingPairRequest> PendingPairs { get; set; } = new();
     public List<PocketItem> Items { get; set; } = new();

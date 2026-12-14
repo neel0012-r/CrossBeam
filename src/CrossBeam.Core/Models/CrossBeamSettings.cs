@@ -19,11 +19,12 @@ public enum DeliveryMode
 /// <summary>User-configurable CrossBeam preferences persisted in JSON.</summary>
 public sealed class CrossBeamSettings
 {
-    public const string AppVersion = "1.1.0";
+    public const string AppVersion = "1.1.1";
     public const string DefaultGitHubRepo = "neel0012-r/CrossBeam";
     public const string OfficialWebsiteUrl = "https://neel0012-r.github.io/CrossBeam/";
 
     public EdgeSide Edge { get; set; } = EdgeSide.Right;
+    public string TargetMonitorId { get; set; } = CrossBeam.Core.Edge.MonitorEdgeLocator.MonitorModeAuto;
     public int EdgeOffsetPercent { get; set; } = 28;
     public int ZoneLengthPercent { get; set; } = 25;
     public int Port { get; set; } = 58921;
@@ -51,6 +52,7 @@ public sealed class CrossBeamSettings
         var copy = new CrossBeamSettings
         {
             Edge = Enum.IsDefined(Edge) ? Edge : EdgeSide.Right,
+            TargetMonitorId = string.IsNullOrWhiteSpace(TargetMonitorId) ? CrossBeam.Core.Edge.MonitorEdgeLocator.MonitorModeAuto : TargetMonitorId.Trim(),
             EdgeOffsetPercent = Math.Clamp(EdgeOffsetPercent, 5, 85),
             ZoneLengthPercent = Math.Clamp(ZoneLengthPercent, 10, 80),
             Port = (Port is >= 1024 and <= 65535) ? Port : 58921,

@@ -41,11 +41,15 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
     private readonly Action<DropPayload, IReadOnlyList<string>> _onDrop;
 
     private nint _mouseHook;
+    private IReadOnlyList<MonitorDescriptor> _monitors = [];
+    private MonitorDescriptor? _activeMonitor;
     private WorkAreaRect _monitorRect;
+    private WorkAreaRect _monitorBounds;
     private WorkAreaRect _pillBoundsRect;
     private WorkAreaRect _edgeSpanRect;
     private WorkAreaRect _activeAnchorRect;
     private EdgeSide _activeSide = EdgeSide.Right;
+    private string _targetMonitorId = MonitorEdgeLocator.MonitorModeAuto;
     private string _currentHint = "Files";
     private bool _enabled = true;
     private bool _triggerArmed;
@@ -61,8 +65,8 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
     private bool _dragMovedEnough;
     private bool _handleRequested;
 
-    private int ApproachPx => (int)Math.Round(152 * _dpiScale); // ~4 cm from active edge
-    private int ExpandPx => (int)Math.Round(38 * _dpiScale);    // near/on the slim edge bar
+    private int ApproachPx => (int)Math.Round(152 * _dpiScale); // ~4 cm visual approach cue
+    private int ExpandPx => (int)Math.Round(48 * _dpiScale);    // comfortable edge catch zone to open sidebar drawer
 
     public OleDropTargetWindow(
         NativeDropPillWindow pill,
@@ -98,10 +102,21 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         var settings = _settingsProvider();
         _enabled = settings.EnableDragTrigger;
         _activeSide = settings.Edge;
+        _targetMonitorId = settings.TargetMonitorId;
         UpdateMouseHook(_enabled);
 
-        var monitors = Win32Interop.GetMonitorWorkAreas();
-        _monitorRect = MonitorEdgeLocator.SelectOutermostMonitor(monitors, settings.Edge);
+        _monitors = Win32Interop.GetMonitorDetails();
+        var chosen = MonitorEdgeLocator.SelectMonitor(_monitors, _activeSide, _targetMonitorId);
+        ApplyMonitorDescriptor(chosen);
+
+        DisarmAndHideAll(smoothPill: false);
+    }
+
+    private void ApplyMonitorDescriptor(MonitorDescriptor mon)
+    {
+        _activeMonitor = mon;
+        _monitorRect = mon.WorkArea;
+        _monitorBounds = mon.Bounds;
 
         _dpiScale = Win32Interop.GetMonitorDpiScale(_monitorRect);
         if (_dpiScale <= 1.0)
@@ -111,12 +126,10 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         }
 
         bool autoHide = Win32Interop.IsTaskbarAutoHideEnabled();
-        int safeBottomPx = (int)Math.Round((autoHide ? 84 : 48) * _dpiScale);
+        int safeBottomPx = (int)Math.Round((autoHide ? 44 : 16) * _dpiScale);
         int safeBottomEdge = Math.Max(_monitorRect.Top + 140, _monitorRect.Bottom - safeBottomPx);
         _pillBoundsRect = new WorkAreaRect(_monitorRect.Left, _monitorRect.Top, _monitorRect.Right, safeBottomEdge);
-        _edgeSpanRect = ComputeFullEdgeSpan(_monitorRect, settings.Edge, _dpiScale, safeBottomPx);
-
-        DisarmAndHideAll(smoothPill: false);
+        _edgeSpanRect = ComputeFullEdgeSpan(_monitorRect, _activeSide, _dpiScale, safeBottomPx);
     }
 
     private static WorkAreaRect ComputeFullEdgeSpan(WorkAreaRect mon, EdgeSide side, double dpiScale, int safeBottomPx)
@@ -140,7 +153,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
     public int DragEnter(IDataObject pDataObj, uint grfKeyState, Win32Interop.POINT pt, ref int pdwEffect)
     {
-        if (!_enabled || !HasSupportedData(pDataObj, out _currentHint))
+        if (!_enabled || Win32Interop.IsCursorLockedOrHiddenForGame(_monitorBounds) || !HasSupportedData(pDataObj, out _currentHint))
         {
             pdwEffect = Win32Interop.DROPEFFECT_NONE;
             return 0;
@@ -170,12 +183,12 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             cursorInsideBox = false;
         }
 
-        var approach = ComputeExactStrip(ApproachPx + (int)Math.Round(24 * _dpiScale));
+        var edgeDock = ComputeExactStrip(ExpandPx);
         var targetPill = _pill.ComputeTargetPillRect(_activeAnchorRect, _pillBoundsRect, settings.Edge, settings.DeliveryMode, devices);
-        int unionL = Math.Min(approach.Left, targetPill.Left);
-        int unionT = Math.Min(approach.Top, targetPill.Top);
-        int unionR = Math.Max(approach.Right, targetPill.Right);
-        int unionB = Math.Max(approach.Bottom, targetPill.Bottom);
+        int unionL = Math.Min(edgeDock.Left, targetPill.Left);
+        int unionT = Math.Min(edgeDock.Top, targetPill.Top);
+        int unionR = Math.Max(edgeDock.Right, targetPill.Right);
+        int unionB = Math.Max(edgeDock.Bottom, targetPill.Bottom);
         Win32Interop.SetWindowPos(
             _hwnd, Win32Interop.HWND_TOPMOST,
             unionL, unionT, unionR - unionL, unionB - unionT,
@@ -287,18 +300,19 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
         _triggerArmed = false;
         _handleRequested = false;
 
-        bool keepDragging = preserveActiveButton && (Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) != 0;
+        bool physicallyHeld = (Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) != 0;
+        bool keepDragging = preserveActiveButton && physicallyHeld && !_ignoreThisDrag;
         if (keepDragging)
         {
             _leftDown = true;
             _dragMovedEnough = true;
-            _ignoreThisDrag = false;
         }
         else
         {
-            _leftDown = false;
+            _leftDown = physicallyHeld;
             _dragMovedEnough = false;
-            _ignoreThisDrag = false;
+            if (!physicallyHeld)
+                _ignoreThisDrag = false;
         }
 
         Win32Interop.ShowWindow(_hwnd, Win32Interop.SW_HIDE);
@@ -527,6 +541,14 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
             if (msg == Win32Interop.WM_LBUTTONDOWN)
             {
                 var info = Marshal.PtrToStructure<Win32Interop.MSLLHOOKSTRUCT>(lParam);
+                if (string.Equals(_targetMonitorId, MonitorEdgeLocator.MonitorModeFollowCursor, StringComparison.OrdinalIgnoreCase) &&
+                    _monitors.Count > 1 &&
+                    (_activeMonitor is null || !_activeMonitor.Bounds.Contains(info.pt.x, info.pt.y)))
+                {
+                    var hoveredMon = MonitorEdgeLocator.SelectMonitor(_monitors, _activeSide, _targetMonitorId, info.pt.x, info.pt.y);
+                    ApplyMonitorDescriptor(hoveredMon);
+                }
+
                 _inOleDrag = false;
                 _oleMouseUpTick = 0;
                 _triggerArmed = false;
@@ -536,8 +558,8 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                 _downY = info.pt.y;
                 _dragMovedEnough = false;
                 _handleRequested = false;
-                // Only ignore scrollbar/border/titlebar caption clicks so desktop files near edge still drag cleanly.
-                _ignoreThisDrag = IsWindowChromeOrScrollbarClick(info.pt);
+                // Ignore browser Pointer Lock (deadshot.io / FPS games), confined cursors, and window chrome/scrollbars.
+                _ignoreThisDrag = Win32Interop.IsCursorLockedOrHiddenForGame(_monitorBounds) || IsWindowChromeOrScrollbarClick(info.pt);
             }
             else if (msg == Win32Interop.WM_LBUTTONUP)
             {
@@ -570,17 +592,32 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                 if ((info.flags & Win32Interop.LLMHF_INJECTED) != 0)
                     return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 
+                if (Win32Interop.IsCursorLockedOrHiddenForGame(_monitorBounds))
+                {
+                    _ignoreThisDrag = true;
+                    _dragMovedEnough = false;
+                    if (_handleRequested || _triggerArmed)
+                    {
+                        _handleRequested = false;
+                        Win32Interop.PostMessageW(_hwnd, WM_PROXIMITY_HIDE, nint.Zero, nint.Zero);
+                    }
+                    return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+
+                if (_ignoreThisDrag)
+                    return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+
                 if (!_leftDown)
                 {
-                    // Re-latch if LBUTTON is physically held during movement after DragLeave/focus transition
+                    // Re-latch if LBUTTON is physically held during non-game movement after DragLeave/focus transition
                     _leftDown = true;
                     _downX = info.pt.x;
                     _downY = info.pt.y;
                     _dragMovedEnough = false;
                     _ignoreThisDrag = IsWindowChromeOrScrollbarClick(info.pt);
+                    if (_ignoreThisDrag)
+                        return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
                 }
-                if (_ignoreThisDrag)
-                    return Win32Interop.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
 
                 if (!_dragMovedEnough)
                 {
@@ -594,7 +631,7 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
                     if (near != _handleRequested)
                     {
                         _handleRequested = near;
-                        Win32Interop.PostMessageW(_hwnd, near ? WM_PROXIMITY_SHOW : WM_PROXIMITY_HIDE, nint.Zero, nint.Zero);
+                        Win32Interop.PostMessageW(_hwnd, near ? WM_PROXIMITY_SHOW : WM_PROXIMITY_HIDE, new nint(info.pt.x), new nint(info.pt.y));
                     }
                 }
             }
@@ -645,6 +682,12 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
     private nint WndProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
+        if (msg == Win32Interop.WM_DISPLAYCHANGE)
+        {
+            Reposition();
+            return nint.Zero;
+        }
+
         if (msg == Win32Interop.WM_SETCURSOR)
         {
             Win32Interop.SetCursor(_arrowCursor);
@@ -653,6 +696,12 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
         if (msg == Win32Interop.WM_TIMER && wParam == WatchdogTimerId)
         {
+            if (Win32Interop.IsCursorLockedOrHiddenForGame(_monitorBounds))
+            {
+                DisarmAndHideAll(smoothPill: false);
+                return nint.Zero;
+            }
+
             if ((Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) == 0)
             {
                 if (_inOleDrag)
@@ -676,16 +725,27 @@ internal sealed class OleDropTargetWindow : Win32Interop.IDropTarget, IDisposabl
 
         if (msg == WM_PROXIMITY_SHOW && _enabled && !_inOleDrag)
         {
-            if (IsMovingOrResizingWindow() || (Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) == 0)
+            if (IsMovingOrResizingWindow() ||
+                Win32Interop.IsCursorLockedOrHiddenForGame(_monitorBounds) ||
+                (Win32Interop.GetAsyncKeyState(Win32Interop.VK_LBUTTON) & 0x8000) == 0)
                 return nint.Zero;
 
             _triggerArmed = true;
-            var strip = ComputeExactStrip(ApproachPx + (int)Math.Round(12 * _dpiScale));
+            var pt = new Win32Interop.POINT { x = wParam.ToInt32(), y = lParam.ToInt32() };
+            _activeAnchorRect = ComputeCursorAnchor(pt);
+
+            var settings = _settingsProvider();
+            // Show only the mouse-transparent WS_EX_TRANSPARENT dock tab visuals at ~4 cm; place OLE catch strip on edge (48 DIP).
+            _pill.ShowEdgeHandle(_activeAnchorRect, _pillBoundsRect, _activeSide, settings.DeliveryMode, _devicesProvider(), _currentHint);
+
+            var strip = ComputeExactStrip(ExpandPx);
             Win32Interop.SetWindowPos(
                 _hwnd, Win32Interop.HWND_TOPMOST,
                 strip.Left, strip.Top, strip.Width, strip.Height,
                 Win32Interop.SWP_NOACTIVATE | Win32Interop.SWP_SHOWWINDOW);
-            Win32Interop.SendZeroMouseMove();
+            // If a fast drag already reached inside the edge strip before ShowWindow ran, nudge OLE once so DragEnter fires at the screen border.
+            if (IsPointInsideRect(pt, strip))
+                Win32Interop.SendZeroMouseMove();
             Win32Interop.SetTimer(_hwnd, WatchdogTimerId, 120, nint.Zero);
             return nint.Zero;
         }

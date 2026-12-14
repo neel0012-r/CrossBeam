@@ -53,4 +53,36 @@ public sealed class MonitorEdgeLocatorTests
         Assert.True(pill.Top >= 0);
         Assert.True(pill.Bottom <= 1040);
     }
+
+    [Fact]
+    public void SelectMonitor_SupportsAutoPrimaryFollowCursorAndExplicitDisplay()
+    {
+        var monitors = new List<MonitorDescriptor>
+        {
+            new(@"\\.\DISPLAY1", new WorkAreaRect(0, 0, 1920, 1040), new WorkAreaRect(0, 0, 1920, 1080), true, "Display 1"),
+            new(@"\\.\DISPLAY2", new WorkAreaRect(1920, 0, 3840, 1040), new WorkAreaRect(1920, 0, 3840, 1080), false, "Display 2")
+        };
+
+        Assert.Equal(@"\\.\DISPLAY2", MonitorEdgeLocator.SelectMonitor(monitors, EdgeSide.Right, MonitorEdgeLocator.MonitorModeAuto).DeviceName);
+        Assert.Equal(@"\\.\DISPLAY1", MonitorEdgeLocator.SelectMonitor(monitors, EdgeSide.Right, MonitorEdgeLocator.MonitorModePrimary).DeviceName);
+        Assert.Equal(@"\\.\DISPLAY1", MonitorEdgeLocator.SelectMonitor(monitors, EdgeSide.Right, MonitorEdgeLocator.MonitorModeFollowCursor, cursorX: 500, cursorY: 500).DeviceName);
+        Assert.Equal(@"\\.\DISPLAY2", MonitorEdgeLocator.SelectMonitor(monitors, EdgeSide.Right, MonitorEdgeLocator.MonitorModeFollowCursor, cursorX: 2500, cursorY: 500).DeviceName);
+        Assert.Equal(@"\\.\DISPLAY1", MonitorEdgeLocator.SelectMonitor(monitors, EdgeSide.Right, @"\\.\DISPLAY1").DeviceName);
+        Assert.Equal(@"\\.\DISPLAY2", MonitorEdgeLocator.SelectMonitor(monitors, EdgeSide.Right, @"\\.\DISPLAY9").DeviceName);
+    }
+
+    [Fact]
+    public void ComputePillRect_ZeroMargin_DocksFlushToScreenEdge()
+    {
+        var mon = new WorkAreaRect(0, 0, 1920, 1040);
+        var trigger = new WorkAreaRect(1912, 300, 1920, 400);
+
+        var rightFlush = MonitorEdgeLocator.ComputePillRect(mon, trigger, EdgeSide.Right, widthPx: 176, heightPx: 124, marginPx: 0);
+        Assert.Equal(1920, rightFlush.Right);
+        Assert.Equal(1744, rightFlush.Left);
+
+        var topFlush = MonitorEdgeLocator.ComputePillRect(mon, trigger, EdgeSide.Top, widthPx: 248, heightPx: 84, marginPx: 0);
+        Assert.Equal(0, topFlush.Top);
+        Assert.Equal(84, topFlush.Bottom);
+    }
 }

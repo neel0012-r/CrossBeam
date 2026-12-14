@@ -10,7 +10,7 @@
 [![Website](https://img.shields.io/badge/Website-Live%20Portal%20%26%20Demo-38BDF8?style=for-the-badge)](https://neel0012-r.github.io/CrossBeam/)
 [![Download](https://img.shields.io/badge/Download-CrossBeamSetup.exe-0EA5E9?style=for-the-badge)](https://github.com/neel0012-r/CrossBeam/releases/latest/download/CrossBeamSetup.exe)
 
-[![Version](https://img.shields.io/badge/Version-1.1.0-38BDF8?style=flat-square)](https://github.com/neel0012-r/CrossBeam/releases)
+[![Version](https://img.shields.io/badge/Version-1.1.1-38BDF8?style=flat-square)](https://github.com/neel0012-r/CrossBeam/releases)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0A84FF?style=flat-square)](#install-windows-1011-x64)
 [![Runtime](https://img.shields.io/badge/.NET%2010-WinUI%203%20%2B%20Mica-38BDF8?style=flat-square)](#architecture)
 [![License](https://img.shields.io/badge/License-MIT-10E88A?style=flat-square)](LICENSE)

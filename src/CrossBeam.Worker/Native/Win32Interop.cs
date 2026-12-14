@@ -90,6 +90,10 @@ internal static class Win32Interop
     public const uint MOUSEEVENTF_MOVE = 0x0001;
     public const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
     public const int MDT_EFFECTIVE_DPI = 0;
+    public const uint MONITORINFOF_PRIMARY = 0x00000001;
+    public const int CURSOR_SHOWING = 0x00000001;
+    public const int SM_CXVIRTUALSCREEN = 78;
+    public const int SM_CYVIRTUALSCREEN = 79;
 
     public const int DROPEFFECT_NONE = 0;
     public const int DROPEFFECT_COPY = 1;
@@ -195,6 +199,26 @@ internal static class Win32Interop
         public RECT rcMonitor;
         public RECT rcWork;
         public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct MONITORINFOEXW
+    {
+        public uint cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct CURSORINFO
+    {
+        public int cbSize;
+        public int flags;
+        public nint hCursor;
+        public POINT ptScreenPos;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -487,6 +511,21 @@ internal static class Win32Interop
     [DllImport("user32.dll")]
     public static extern nint SetCursor(nint hCursor);
 
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetMonitorInfoW(nint hMonitor, ref MONITORINFOEXW lpmi);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetCursorInfo(ref CURSORINFO pci);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetClipCursor(out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    public static extern int GetSystemMetrics(int nIndex);
+
     [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(nint hwnd);
 
@@ -627,6 +666,9 @@ internal static class Win32Interop
     public static extern int GdipAddPathArc(nint path, float x, float y, float width, float height, float startAngle, float sweepAngle);
 
     [DllImport("gdiplus.dll")]
+    public static extern int GdipAddPathLine(nint path, float x1, float y1, float x2, float y2);
+
+    [DllImport("gdiplus.dll")]
     public static extern int GdipClosePathFigure(nint path);
 
     [DllImport("gdiplus.dll")]
@@ -686,18 +728,75 @@ internal static class Win32Interop
     [DllImport("gdiplus.dll")]
     public static extern int GdipDisposeImage(nint image);
 
-    public static IReadOnlyList<WorkAreaRect> GetMonitorWorkAreas()
+    public static IReadOnlyList<MonitorDescriptor> GetMonitorDetails()
     {
-        var list = new List<WorkAreaRect>();
+        var raw = new List<(string Device, WorkAreaRect Work, WorkAreaRect Bounds, bool IsPrimary)>();
         EnumDisplayMonitors(nint.Zero, nint.Zero, (nint hMon, nint _, ref RECT _, nint _) =>
         {
-            var mi = new MONITORINFO { cbSize = (uint)Marshal.SizeOf<MONITORINFO>() };
+            var mi = new MONITORINFOEXW { cbSize = (uint)Marshal.SizeOf<MONITORINFOEXW>() };
             if (GetMonitorInfoW(hMon, ref mi))
-                list.Add(new WorkAreaRect(mi.rcWork.Left, mi.rcWork.Top, mi.rcWork.Right, mi.rcWork.Bottom));
+            {
+                raw.Add((
+                    string.IsNullOrWhiteSpace(mi.szDevice) ? $@"\\.\DISPLAY{raw.Count + 1}" : mi.szDevice.TrimEnd('\0'),
+                    new WorkAreaRect(mi.rcWork.Left, mi.rcWork.Top, mi.rcWork.Right, mi.rcWork.Bottom),
+                    new WorkAreaRect(mi.rcMonitor.Left, mi.rcMonitor.Top, mi.rcMonitor.Right, mi.rcMonitor.Bottom),
+                    (mi.dwFlags & MONITORINFOF_PRIMARY) != 0));
+            }
             return true;
         }, nint.Zero);
 
-        return list.Count > 0 ? list : [new WorkAreaRect(0, 0, 1920, 1040)];
+        if (raw.Count == 0)
+        {
+            return [new MonitorDescriptor(
+                @"\\.\DISPLAY1",
+                new WorkAreaRect(0, 0, 1920, 1040),
+                new WorkAreaRect(0, 0, 1920, 1080),
+                true,
+                "Display 1 (Primary · 1920×1080)")];
+        }
+
+        // Sort Primary first, then Left-to-Right for predictable user numbering.
+        var ordered = raw
+            .OrderByDescending(m => m.IsPrimary)
+            .ThenBy(m => m.Bounds.Left)
+            .ThenBy(m => m.Bounds.Top)
+            .ToList();
+
+        var result = new List<MonitorDescriptor>(ordered.Count);
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            var m = ordered[i];
+            string prim = m.IsPrimary ? "Primary · " : "";
+            string label = $"Display {i + 1} ({prim}{m.Bounds.Width}×{m.Bounds.Height})";
+            result.Add(new MonitorDescriptor(m.Device, m.Work, m.Bounds, m.IsPrimary, label));
+        }
+        return result;
+    }
+
+    public static IReadOnlyList<WorkAreaRect> GetMonitorWorkAreas() =>
+        GetMonitorDetails().Select(m => m.WorkArea).ToList();
+
+    /// <summary>
+    /// Fast zero-allocation check detecting browser Pointer Lock (e.g., deadshot.io) and game mouse capture/clipping.
+    /// During genuine OS OLE drag-and-drop, the cursor is always visible and unclipped across the monitor.
+    /// </summary>
+    public static bool IsCursorLockedOrHiddenForGame(WorkAreaRect activeBounds)
+    {
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (GetCursorInfo(ref ci) && (ci.flags & CURSOR_SHOWING) == 0)
+            return true;
+
+        if (GetClipCursor(out var clip))
+        {
+            int clipW = clip.Right - clip.Left;
+            int clipH = clip.Bottom - clip.Top;
+            int refW = activeBounds.Width > 0 ? activeBounds.Width : GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            int refH = activeBounds.Height > 0 ? activeBounds.Height : GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            if (clipW > 0 && clipH > 0 && refW > 0 && refH > 0 &&
+                (clipW < refW - 6 || clipH < refH - 6))
+                return true;
+        }
+        return false;
     }
 
     public static bool IsTaskbarAutoHideEnabled()
@@ -938,14 +1037,38 @@ internal static class Win32Interop
         }
     }
 
-    public static nint CreateRoundedPath(float x, float y, float w, float h, float r)
+    public static nint CreateRoundedPath(float x, float y, float w, float h, float r) =>
+        CreateSelectiveRoundedPath(x, y, w, h, r, r, r, r);
+
+    public static nint CreateSelectiveRoundedPath(float x, float y, float w, float h, float rTL, float rTR, float rBR, float rBL)
     {
         GdipCreatePath(0, out nint path);
-        float d = r * 2f;
-        GdipAddPathArc(path, x, y, d, d, 180, 90);
-        GdipAddPathArc(path, x + w - d, y, d, d, 270, 90);
-        GdipAddPathArc(path, x + w - d, y + h - d, d, d, 0, 90);
-        GdipAddPathArc(path, x, y + h - d, d, d, 90, 90);
+        float maxR = Math.Max(0f, Math.Min(w, h) * 0.49f);
+        rTL = Math.Clamp(rTL, 0f, maxR);
+        rTR = Math.Clamp(rTR, 0f, maxR);
+        rBR = Math.Clamp(rBR, 0f, maxR);
+        rBL = Math.Clamp(rBL, 0f, maxR);
+
+        if (rTL > 0.5f)
+            GdipAddPathArc(path, x, y, rTL * 2f, rTL * 2f, 180, 90);
+        else
+            GdipAddPathLine(path, x, y, x, y);
+
+        if (rTR > 0.5f)
+            GdipAddPathArc(path, x + w - rTR * 2f, y, rTR * 2f, rTR * 2f, 270, 90);
+        else
+            GdipAddPathLine(path, x + w, y, x + w, y);
+
+        if (rBR > 0.5f)
+            GdipAddPathArc(path, x + w - rBR * 2f, y + h - rBR * 2f, rBR * 2f, rBR * 2f, 0, 90);
+        else
+            GdipAddPathLine(path, x + w, y + h, x + w, y + h);
+
+        if (rBL > 0.5f)
+            GdipAddPathArc(path, x, y + h - rBL * 2f, rBL * 2f, rBL * 2f, 90, 90);
+        else
+            GdipAddPathLine(path, x, y + h, x, y + h);
+
         GdipClosePathFigure(path);
         return path;
     }

@@ -377,6 +377,7 @@ internal static class Program
                 TotalHttpConnections = server.TotalConnections,
                 LastRemoteClient = server.LastRemoteClient,
                 Settings = settings,
+                Monitors = Win32Interop.GetMonitorDetails().ToList(),
                 Devices = bondManager.GetDevices().ToList(),
                 PendingPairs = bondManager.GetPendingRequests().ToList(),
                 Items = pocketStore.GetAllItems().ToList()

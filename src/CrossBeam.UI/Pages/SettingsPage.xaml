@@ -46,6 +46,18 @@
                             <ColumnDefinition Width="210" />
                         </Grid.ColumnDefinitions>
                         <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Dropfield monitor" FontWeight="SemiBold" />
+                            <TextBlock Text="Choose which display shows the screen-edge drop dock." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <ComboBox x:Name="TargetMonitorCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="OnComboChanged" />
+                    </Grid>
+
+                    <Grid ColumnSpacing="16">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="210" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel VerticalAlignment="Center">
                             <TextBlock Text="Edge position offset" FontWeight="SemiBold" />
                             <TextBlock Text="Adjust where along the edge the drop zone sits." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
                         </StackPanel>
