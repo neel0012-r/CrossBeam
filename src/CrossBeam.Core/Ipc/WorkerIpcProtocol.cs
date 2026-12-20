@@ -115,6 +115,7 @@ public sealed class WorkerStateSnapshot
     public string? LastRemoteClient { get; set; }
     public CrossBeamSettings Settings { get; set; } = new();
     public List<MonitorDescriptor> Monitors { get; set; } = new();
+    public List<string> OnlineDeviceIds { get; set; } = new();
     public List<BondedDevice> Devices { get; set; } = new();
     public List<PendingPairRequest> PendingPairs { get; set; } = new();
     public List<PocketItem> Items { get; set; } = new();

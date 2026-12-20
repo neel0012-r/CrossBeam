@@ -287,7 +287,7 @@ public sealed class PocketStore
                 bool isOutboundForDevice = item.Direction == TransferDirection.PcToPhone &&
                     (item.TargetDeviceIds.Count == 0 || item.TargetDeviceIds.Contains(deviceId, StringComparer.Ordinal));
                 bool isInboundFromDevice = item.Direction == TransferDirection.PhoneToPc &&
-                    (string.IsNullOrEmpty(item.SourceDeviceId) || item.SourceDeviceId == deviceId);
+                    (item.ShareToAllDevices || string.IsNullOrEmpty(item.SourceDeviceId) || item.SourceDeviceId == deviceId);
                 if (isOutboundForDevice || isInboundFromDevice)
                     list.Add(CloneItem(item));
             }
@@ -430,6 +430,7 @@ public sealed class PocketStore
         StagedPath = i.StagedPath,
         SavedLocalPath = i.SavedLocalPath,
         SourceDeviceId = i.SourceDeviceId,
+        ShareToAllDevices = i.ShareToAllDevices,
         SizeBytes = i.SizeBytes,
         MimeType = i.MimeType,
         CreatedUtc = i.CreatedUtc,

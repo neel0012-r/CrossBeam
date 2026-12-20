@@ -23,11 +23,13 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
 
                         <TextBox x:Name="TextBeamBox" Grid.Column="0" PlaceholderText="Paste text or link to send to your phone..." />
-                        <Button Grid.Column="1" Content="Send Text" Style="{ThemeResource AccentButtonStyle}" Click="BeamTextBtn_Click" />
-                        <Button Grid.Column="2" Content="Send Files..." Click="PickFilesBtn_Click" />
+                        <ComboBox x:Name="RecipientCombo" Grid.Column="1" MinWidth="150" ToolTipService.ToolTip="Choose which paired phone receives sent items" />
+                        <Button Grid.Column="2" Content="Send Text" Style="{ThemeResource AccentButtonStyle}" Click="BeamTextBtn_Click" />
+                        <Button Grid.Column="3" Content="Send Files..." Click="PickFilesBtn_Click" />
                     </Grid>
                     <TextBlock Text="You can also drop files or folders directly onto this card." FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>

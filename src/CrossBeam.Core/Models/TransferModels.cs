@@ -35,6 +35,7 @@ public sealed class PocketItem
     public string? StagedPath { get; set; }
     public string? SavedLocalPath { get; set; }
     public string? SourceDeviceId { get; set; }
+    public bool ShareToAllDevices { get; set; }
     public long SizeBytes { get; set; }
     public string MimeType { get; set; } = "application/octet-stream";
     public DateTimeOffset CreatedUtc { get; set; } = DateTimeOffset.UtcNow;
@@ -45,5 +46,7 @@ public sealed class PocketItem
     public string? ActiveFilePath =>
         !string.IsNullOrEmpty(StagedPath) && File.Exists(StagedPath)
             ? StagedPath
-            : (!string.IsNullOrEmpty(SourcePath) && File.Exists(SourcePath) ? SourcePath : null);
+            : (!string.IsNullOrEmpty(SourcePath) && File.Exists(SourcePath)
+                ? SourcePath
+                : (ShareToAllDevices && !string.IsNullOrEmpty(SavedLocalPath) && File.Exists(SavedLocalPath) ? SavedLocalPath : null));
 }

@@ -9,12 +9,18 @@
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Grid.Column="0" Spacing="2">
                     <TextBlock Text="Paired devices" Style="{ThemeResource TitleLargeTextBlockStyle}" />
                     <TextBlock x:Name="SlotSubtitle" Text="0 of 3 devices paired" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" />
                 </StackPanel>
-                <Button Grid.Column="1" Content="Ring All" VerticalAlignment="Center" Click="PingAllBtn_Click" />
+                <ComboBox x:Name="DefaultDeliveryCombo" Grid.Column="1" MinWidth="175" VerticalAlignment="Center" SelectionChanged="DefaultDeliveryCombo_SelectionChanged" ToolTipService.ToolTip="Default target when dropping files to your screen edge">
+                    <ComboBoxItem Content="Edge: Default phone" />
+                    <ComboBoxItem Content="Edge: All phones" />
+                    <ComboBoxItem Content="Edge: Ask on drop" />
+                </ComboBox>
+                <Button Grid.Column="2" Content="Ring All" VerticalAlignment="Center" Click="PingAllBtn_Click" />
             </Grid>
 
             <StackPanel x:Name="DevicesListPanel" Spacing="10" />

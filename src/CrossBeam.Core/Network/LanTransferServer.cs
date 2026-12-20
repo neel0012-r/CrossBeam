@@ -14,7 +14,7 @@ namespace CrossBeam.Core.Network;
 /// <summary>User-mode TcpListener HTTP/1.1 + SSE server with 64 KB chunked streaming and LAN isolation.</summary>
 public sealed class LanTransferServer : IAsyncDisposable, IDisposable
 {
-    private const int StreamBufferSize = 64 * 1024;
+    private const int StreamBufferSize = 256 * 1024;
     private const int MaxHeaderBytes = 32 * 1024;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -39,9 +39,12 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
 
     public int BoundPort { get; private set; }
     public bool IsRunning => _listener is not null;
-    public int ActiveClientCount => _sseClients.Count;
+    public int ActiveClientCount => _sseClients.Values.Select(c => c.DeviceId).Distinct(StringComparer.Ordinal).Count();
     public long TotalConnections => Interlocked.Read(ref _totalConnections);
     public string? LastRemoteClient => _lastRemoteClient;
+
+    public IReadOnlyList<string> GetActiveDeviceIds() =>
+        _sseClients.Values.Select(c => c.DeviceId).Distinct(StringComparer.Ordinal).ToList();
 
     public event Action<PendingPairRequest>? PairingRequested;
     public event Action<PocketItem>? InboundTransferReceived;
@@ -198,6 +201,8 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
             try
             {
                 tcpClient.NoDelay = true;
+                tcpClient.SendBufferSize = StreamBufferSize;
+                tcpClient.ReceiveBufferSize = StreamBufferSize;
                 string? remoteIp = null;
                 if (tcpClient.Client.RemoteEndPoint is IPEndPoint remote)
                 {
@@ -223,34 +228,39 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                     return;
                 }
 
-                if (method == "GET" && path is "/" or "/index.html")
+                if (method is "GET" or "HEAD" && path is "/" or "/index.html")
                 {
-                    await ServeEmbeddedAssetAsync(stream, "index.html", "text/html; charset=utf-8", serverCt).ConfigureAwait(false);
+                    await ServeEmbeddedAssetAsync(stream, "index.html", "text/html; charset=utf-8", serverCt, headOnly: method == "HEAD", cacheControl: "no-cache").ConfigureAwait(false);
                     return;
                 }
-                if (method == "GET" && path == "/app.css")
+                if (method is "GET" or "HEAD" && path == "/app.css")
                 {
-                    await ServeEmbeddedAssetAsync(stream, "app.css", "text/css; charset=utf-8", serverCt).ConfigureAwait(false);
+                    await ServeEmbeddedAssetAsync(stream, "app.css", "text/css; charset=utf-8", serverCt, headOnly: method == "HEAD", cacheControl: "no-cache").ConfigureAwait(false);
                     return;
                 }
-                if (method == "GET" && path == "/app.js")
+                if (method is "GET" or "HEAD" && path == "/app.js")
                 {
-                    await ServeEmbeddedAssetAsync(stream, "app.js", "application/javascript; charset=utf-8", serverCt).ConfigureAwait(false);
+                    await ServeEmbeddedAssetAsync(stream, "app.js", "application/javascript; charset=utf-8", serverCt, headOnly: method == "HEAD", cacheControl: "no-cache").ConfigureAwait(false);
                     return;
                 }
-                if (method == "GET" && path == "/manifest.json")
+                if (method is "GET" or "HEAD" && path == "/sw.js")
+                {
+                    await ServeEmbeddedAssetAsync(stream, "sw.js", "application/javascript; charset=utf-8", serverCt, headOnly: method == "HEAD", cacheControl: "no-cache").ConfigureAwait(false);
+                    return;
+                }
+                if (method is "GET" or "HEAD" && path == "/manifest.json")
                 {
                     await ServeManifestAsync(stream, query, serverCt).ConfigureAwait(false);
                     return;
                 }
-                if (method == "GET" && path is "/icon-192.png" or "/icon-512.png" or "/apple-touch-icon.png")
+                if (method is "GET" or "HEAD" && path is "/icon-192.png" or "/icon-512.png" or "/apple-touch-icon.png")
                 {
-                    await ServeEmbeddedAssetAsync(stream, path.TrimStart('/'), "image/png", serverCt).ConfigureAwait(false);
+                    await ServeEmbeddedAssetAsync(stream, path.TrimStart('/'), "image/png", serverCt, headOnly: method == "HEAD", cacheControl: "public, max-age=3600").ConfigureAwait(false);
                     return;
                 }
-                if (method == "GET" && path == "/favicon.ico")
+                if (method is "GET" or "HEAD" && path == "/favicon.ico")
                 {
-                    await ServeEmbeddedAssetAsync(stream, "icon-192.png", "image/png", serverCt).ConfigureAwait(false);
+                    await ServeEmbeddedAssetAsync(stream, "icon-192.png", "image/png", serverCt, headOnly: method == "HEAD", cacheControl: "public, max-age=3600").ConfigureAwait(false);
                     return;
                 }
 
@@ -281,6 +291,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                         pcName = _settingsProvider().EffectivePcName,
                         deviceId = device.Id,
                         deviceName = device.Name,
+                        pairedCount = _bonds.GetDevices().Count,
                         mdnsUrl = LanAddressResolver.BuildMdnsUrl(BoundPort)
                     }, serverCt).ConfigureAwait(false);
                     return;
@@ -305,9 +316,10 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                         mimeType = i.MimeType,
                         createdUtc = i.CreatedUtc,
                         status = i.Status.ToString(),
+                        sharedFromOther = i.Direction == TransferDirection.PhoneToPc && i.ShareToAllDevices && !string.IsNullOrEmpty(i.SourceDeviceId) && i.SourceDeviceId != device.Id,
                         delivered = i.DeliveredDeviceIds.Contains(device.Id, StringComparer.Ordinal)
                     });
-                    await WriteJsonAsync(stream, 200, "OK", new { pcName = _settingsProvider().EffectivePcName, deviceName = device.Name, items }, serverCt).ConfigureAwait(false);
+                    await WriteJsonAsync(stream, 200, "OK", new { pcName = _settingsProvider().EffectivePcName, deviceName = device.Name, pairedCount = _bonds.GetDevices().Count, items }, serverCt).ConfigureAwait(false);
                     return;
                 }
 
@@ -324,10 +336,10 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                     return;
                 }
 
-                if (method == "GET" && path.StartsWith("/api/pocket/", StringComparison.Ordinal) && path.EndsWith("/download", StringComparison.Ordinal))
+                if (method is "GET" or "HEAD" && path.StartsWith("/api/pocket/", StringComparison.Ordinal) && path.EndsWith("/download", StringComparison.Ordinal))
                 {
                     var itemId = path["/api/pocket/".Length..^"/download".Length].Trim('/');
-                    await HandleDownloadAsync(stream, itemId, device.Id, headers, query, serverCt).ConfigureAwait(false);
+                    await HandleDownloadAsync(stream, itemId, device.Id, headers, query, method == "HEAD", serverCt).ConfigureAwait(false);
                     return;
                 }
 
@@ -454,7 +466,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
 
         bool allowed = item.Direction == TransferDirection.PcToPhone
             ? (item.TargetDeviceIds.Count == 0 || item.TargetDeviceIds.Contains(deviceId, StringComparer.Ordinal))
-            : (string.IsNullOrEmpty(item.SourceDeviceId) || item.SourceDeviceId == deviceId);
+            : (item.ShareToAllDevices || string.IsNullOrEmpty(item.SourceDeviceId) || item.SourceDeviceId == deviceId);
 
         if (!allowed)
         {
@@ -485,6 +497,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
         {
             using var doc = JsonDocument.Parse(bodyBytes);
             var text = doc.RootElement.TryGetProperty("text", out var tProp) ? tProp.GetString() : null;
+            bool shareToAll = doc.RootElement.TryGetProperty("shareToAll", out var sProp) && sProp.ValueKind == JsonValueKind.True;
             if (string.IsNullOrWhiteSpace(text))
             {
                 await WriteJsonAsync(stream, 400, "Bad Request", new { error = "Text cannot be empty" }, ct).ConfigureAwait(false);
@@ -502,6 +515,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                 DisplayName = trimmed.Length > 80 ? trimmed[..80] + "..." : trimmed,
                 TextContent = trimmed,
                 SourceDeviceId = deviceId,
+                ShareToAllDevices = shareToAll,
                 SizeBytes = Encoding.UTF8.GetByteCount(trimmed),
                 MimeType = "text/plain"
             };
@@ -523,6 +537,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
         string deviceId,
         Dictionary<string, string> reqHeaders,
         Dictionary<string, string> query,
+        bool headOnly,
         CancellationToken ct)
     {
         var item = _pocket.GetById(itemId);
@@ -532,7 +547,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
             return;
         }
 
-        if (item.TargetDeviceIds.Count > 0 && !item.TargetDeviceIds.Contains(deviceId, StringComparer.Ordinal))
+        if (!item.ShareToAllDevices && item.TargetDeviceIds.Count > 0 && !item.TargetDeviceIds.Contains(deviceId, StringComparer.Ordinal))
         {
             await WriteJsonAsync(stream, 403, "Forbidden", new { error = "Item not addressed to this device" }, ct).ConfigureAwait(false);
             return;
@@ -545,60 +560,80 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
             return;
         }
 
-        var info = new FileInfo(filePath);
-        long totalLen = info.Length;
-        long start = 0;
-        long end = totalLen > 0 ? totalLen - 1 : -1;
-        bool isPartial = false;
-
-        if (totalLen > 0 && reqHeaders.TryGetValue("range", out var rangeHdr) && TryParseRange(rangeHdr, totalLen, out long rStart, out long rEnd))
+        FileStream? fs = null;
+        long totalLen;
+        try
         {
-            start = rStart;
-            end = rEnd;
-            isPartial = true;
+            fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, StreamBufferSize, useAsync: true);
+            totalLen = fs.Length;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            fs?.Dispose();
+            await WriteJsonAsync(stream, 403, "Forbidden", new { error = "Permission denied reading file on PC" }, ct).ConfigureAwait(false);
+            return;
+        }
+        catch (IOException)
+        {
+            fs?.Dispose();
+            await WriteJsonAsync(stream, 410, "Gone", new { error = "File is locked or unavailable on PC" }, ct).ConfigureAwait(false);
+            return;
         }
 
-        long sendLen = totalLen == 0 ? 0 : (end - start + 1);
-        var safeDownloadName = FilenameSanitizer.SanitizeFileName(item.DisplayName);
-        var asciiFallback = new string(safeDownloadName.Select(c => c is >= ' ' and <= '~' and not '"' and not '\\' ? c : '_').ToArray());
-        var encodedUtf8 = Uri.EscapeDataString(safeDownloadName);
-
-        var headers = new StringBuilder();
-        headers.Append(isPartial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
-        headers.Append($"Content-Type: {item.MimeType}\r\n");
-        headers.Append("Accept-Ranges: bytes\r\n");
-        headers.Append($"Content-Length: {sendLen}\r\n");
-        if (isPartial)
-            headers.Append($"Content-Range: bytes {start}-{end}/{totalLen}\r\n");
-        headers.Append($"Content-Disposition: attachment; filename=\"{asciiFallback}\"; filename*=UTF-8''{encodedUtf8}\r\n");
-        headers.Append("Cache-Control: no-store\r\n");
-        headers.Append("Connection: close\r\n\r\n");
-
-        var hdrBytes = Encoding.ASCII.GetBytes(headers.ToString());
-        await stream.WriteAsync(hdrBytes, ct).ConfigureAwait(false);
-
-        if (sendLen > 0)
+        await using (fs)
         {
-            await using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, StreamBufferSize, useAsync: true);
-            if (start > 0)
-                fs.Seek(start, SeekOrigin.Begin);
+            long start = 0;
+            long end = totalLen > 0 ? totalLen - 1 : -1;
+            bool isPartial = false;
 
-            var buf = new byte[StreamBufferSize];
-            long remaining = sendLen;
-            while (remaining > 0)
+            if (totalLen > 0 && reqHeaders.TryGetValue("range", out var rangeHdr) && TryParseRange(rangeHdr, totalLen, out long rStart, out long rEnd))
             {
-                int toRead = (int)Math.Min(buf.Length, remaining);
-                int read = await fs.ReadAsync(buf.AsMemory(0, toRead), ct).ConfigureAwait(false);
-                if (read <= 0) break;
-                await stream.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
-                remaining -= read;
+                start = rStart;
+                end = rEnd;
+                isPartial = true;
             }
-        }
 
-        await stream.FlushAsync(ct).ConfigureAwait(false);
+            long sendLen = totalLen == 0 ? 0 : (end - start + 1);
+            var safeDownloadName = FilenameSanitizer.SanitizeFileName(item.DisplayName);
+            var asciiFallback = new string(safeDownloadName.Select(c => c is >= ' ' and <= '~' and not '"' and not '\\' ? c : '_').ToArray());
+            var encodedUtf8 = Uri.EscapeDataString(safeDownloadName);
+
+            var headers = new StringBuilder();
+            headers.Append(isPartial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+            headers.Append($"Content-Type: {item.MimeType}\r\n");
+            headers.Append("Accept-Ranges: bytes\r\n");
+            headers.Append($"Content-Length: {sendLen}\r\n");
+            if (isPartial)
+                headers.Append($"Content-Range: bytes {start}-{end}/{totalLen}\r\n");
+            headers.Append($"Content-Disposition: attachment; filename=\"{asciiFallback}\"; filename*=UTF-8''{encodedUtf8}\r\n");
+            headers.Append("Cache-Control: no-store\r\n");
+            headers.Append("Connection: close\r\n\r\n");
+
+            var hdrBytes = Encoding.ASCII.GetBytes(headers.ToString());
+            await stream.WriteAsync(hdrBytes, ct).ConfigureAwait(false);
+
+            if (!headOnly && sendLen > 0)
+            {
+                if (start > 0)
+                    fs.Seek(start, SeekOrigin.Begin);
+
+                var buf = new byte[StreamBufferSize];
+                long remaining = sendLen;
+                while (remaining > 0)
+                {
+                    int toRead = (int)Math.Min(buf.Length, remaining);
+                    int read = await fs.ReadAsync(buf.AsMemory(0, toRead), ct).ConfigureAwait(false);
+                    if (read <= 0) break;
+                    await stream.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
+                    remaining -= read;
+                }
+            }
+
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+        }
 
         bool isPreview = query.TryGetValue("preview", out var pv) && pv == "1";
-        if (!isPreview && (!isPartial || end == totalLen - 1))
+        if (!headOnly && !isPreview && (!reqHeaders.ContainsKey("range") || totalLen == 0 || (reqHeaders.TryGetValue("range", out var rHdr) && TryParseRange(rHdr, totalLen, out _, out long rEndCheck) && rEndCheck == totalLen - 1)))
             await _pocket.MarkDeliveredAsync(item.Id, deviceId, ct).ConfigureAwait(false);
     }
 
@@ -645,6 +680,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
 
         var downloadDir = _settingsProvider().DownloadDirectory;
         headers.TryGetValue("content-type", out var contentType);
+        bool shareToAll = headers.TryGetValue("x-crossbeam-shareall", out var saVal) && (saVal == "1" || saVal.Equals("true", StringComparison.OrdinalIgnoreCase));
 
         if (!string.IsNullOrWhiteSpace(contentType) &&
             contentType.Contains("multipart/form-data", StringComparison.OrdinalIgnoreCase))
@@ -664,6 +700,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
             }
 
             savedItem.SourceDeviceId = deviceId;
+            savedItem.ShareToAllDevices = shareToAll;
             await _pocket.RecordInboundItemAsync(savedItem, ct).ConfigureAwait(false);
             InboundTransferReceived?.Invoke(savedItem);
             await NotifyPocketUpdatedAsync().ConfigureAwait(false);
@@ -692,6 +729,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
             DisplayName = info.Name,
             SavedLocalPath = destPath,
             SourceDeviceId = deviceId,
+            ShareToAllDevices = shareToAll,
             SizeBytes = info.Length,
             MimeType = FolderArchiver.GetMimeType(info.Name)
         };
@@ -957,19 +995,22 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
     private async Task BroadcastSseEventAsync(string eventName, string jsonData, string? targetDeviceId = null)
     {
         var payload = Encoding.UTF8.GetBytes($"event: {eventName}\ndata: {jsonData}\n\n");
-        foreach (var kv in _sseClients)
+        var targets = _sseClients.ToArray();
+        await Task.WhenAll(targets.Select(async kv =>
         {
             var client = kv.Value;
             if (targetDeviceId is not null && client.DeviceId != targetDeviceId)
-                continue;
+                return;
 
+            using var writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(client.Cts.Token);
+            writeTimeout.CancelAfter(TimeSpan.FromSeconds(4));
             try
             {
-                await client.WriteLock.WaitAsync(client.Cts.Token).ConfigureAwait(false);
+                await client.WriteLock.WaitAsync(writeTimeout.Token).ConfigureAwait(false);
                 try
                 {
-                    await client.Stream.WriteAsync(payload, client.Cts.Token).ConfigureAwait(false);
-                    await client.Stream.FlushAsync(client.Cts.Token).ConfigureAwait(false);
+                    await client.Stream.WriteAsync(payload, writeTimeout.Token).ConfigureAwait(false);
+                    await client.Stream.FlushAsync(writeTimeout.Token).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -981,7 +1022,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
                 if (_sseClients.TryRemove(kv.Key, out var dead))
                     dead.Dispose();
             }
-        }
+        })).ConfigureAwait(false);
     }
 
     private static async Task ServeManifestAsync(Stream stream, Dictionary<string, string> query, CancellationToken ct)
@@ -1023,7 +1064,13 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
         await WriteSimpleResponseAsync(stream, 200, "OK", "application/manifest+json; charset=utf-8", ms.ToArray(), ct).ConfigureAwait(false);
     }
 
-    private static async Task ServeEmbeddedAssetAsync(Stream stream, string fileName, string contentType, CancellationToken ct)
+    private static async Task ServeEmbeddedAssetAsync(
+        Stream stream,
+        string fileName,
+        string contentType,
+        CancellationToken ct,
+        bool headOnly = false,
+        string cacheControl = "no-store")
     {
         var asm = Assembly.GetExecutingAssembly();
         var resourceName = asm.GetManifestResourceNames()
@@ -1038,7 +1085,7 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
         await using var rs = asm.GetManifestResourceStream(resourceName)!;
         using var ms = new MemoryStream();
         await rs.CopyToAsync(ms, ct).ConfigureAwait(false);
-        await WriteSimpleResponseAsync(stream, 200, "OK", contentType, ms.ToArray(), ct).ConfigureAwait(false);
+        await WriteSimpleResponseAsync(stream, 200, "OK", contentType, ms.ToArray(), ct, headOnly, cacheControl).ConfigureAwait(false);
     }
 
     private static async Task<(string Method, string RawTarget, Dictionary<string, string> Headers, byte[] PreBuffered)?> ReadHttpHeaderAsync(
@@ -1163,17 +1210,19 @@ public sealed class LanTransferServer : IAsyncDisposable, IDisposable
         string reason,
         string contentType,
         byte[] body,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool headOnly = false,
+        string cacheControl = "no-store")
     {
         var header = Encoding.ASCII.GetBytes(
             $"HTTP/1.1 {statusCode} {reason}\r\n" +
             $"Content-Type: {contentType}\r\n" +
             $"Content-Length: {body.Length}\r\n" +
-            "Cache-Control: no-store\r\n" +
+            $"Cache-Control: {cacheControl}\r\n" +
             "Connection: close\r\n\r\n");
 
         await stream.WriteAsync(header, ct).ConfigureAwait(false);
-        if (body.Length > 0)
+        if (!headOnly && body.Length > 0)
             await stream.WriteAsync(body, ct).ConfigureAwait(false);
         await stream.FlushAsync(ct).ConfigureAwait(false);
     }

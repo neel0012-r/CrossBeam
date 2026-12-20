@@ -7,13 +7,17 @@ using CrossBeam.Worker.Native;
 namespace CrossBeam.Worker.Edge;
 
 /// <summary>
-/// Minimal Win11 frosted Mica-glass flush screen-edge dock tab &amp; drop drawer
-/// with WS_EX_LAYERED | WS_EX_TRANSPARENT pass-through (zero mouse interception).
+/// Compact, crystal-clear Liquid Glass flush screen-edge tab &amp; drop capsule.
+/// Uses WDA_EXCLUDEFROMCAPTURE for real-time live desktop refraction behind the glass,
+/// pure neutral monochrome glass (no purple tint), crisp rounded typography, and
+/// silky critically-damped 60fps+ animation active strictly during drags (0% idle CPU).
 /// </summary>
 internal sealed class NativeDropPillWindow : IDisposable
 {
     private const string PillClassName = "CrossBeamDropPillWindow";
     private const nint AnimTimerId = 102;
+    private const nint BackdropTimerId = 103;
+    private const int ShadowPadDip = 10;
 
     private enum PillStage
     {
@@ -28,14 +32,21 @@ internal sealed class NativeDropPillWindow : IDisposable
     private readonly nint _pillHwnd;
     private readonly nint _fontFamily;
     private readonly nint _gpLogoBitmap;
+    private readonly LiquidGlassRenderer _glass = new();
 
     private WorkAreaRect _currentPillRect;
     private WorkAreaRect _animFromRect;
     private WorkAreaRect _animToRect;
+    private WorkAreaRect _lastMonitorRect;
+    private WorkAreaRect _backdropRect;
     private long _animStartTimestamp;
-    private double _animDurationMs = 175;
+    private double _animDurationMs = 200;
     private float _currentProgress = 1.0f;
     private byte _windowAlpha = 255;
+    private bool _highResTimerActive;
+    private bool _backdropTimerActive;
+    private bool _collapsingFromExpanded;
+    private float _fixedCollapseRadius;
     private PillStage _stage = PillStage.Hidden;
     private string _currentHint = "Files";
     private EdgeSide _currentSide = EdgeSide.Right;
@@ -54,19 +65,26 @@ internal sealed class NativeDropPillWindow : IDisposable
         _pillProc = PillWndProc;
         EnsureClassRegistered(_pillProc);
 
-        Win32Interop.GdipCreateFontFamilyFromName("Segoe UI", nint.Zero, out _fontFamily);
-        if (_fontFamily == nint.Zero)
-            Win32Interop.GdipCreateFontFamilyFromName("Arial", nint.Zero, out _fontFamily);
+        foreach (var famName in new[] { "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI" })
+        {
+            Win32Interop.GdipCreateFontFamilyFromName(famName, nint.Zero, out _fontFamily);
+            if (_fontFamily != nint.Zero) break;
+        }
 
         _gpLogoBitmap = TryLoadLogoBitmap();
 
         nint hInst = Win32Interop.GetModuleHandleW(null);
-        // CRITICAL: WS_EX_LAYERED | WS_EX_TRANSPARENT guarantees 100% OS hit-test / pointer-lock / OLE drag pass-through!
         _pillHwnd = Win32Interop.CreateWindowExW(
             Win32Interop.WS_EX_TOPMOST | Win32Interop.WS_EX_TOOLWINDOW | Win32Interop.WS_EX_LAYERED | Win32Interop.WS_EX_NOACTIVATE | Win32Interop.WS_EX_TRANSPARENT,
             PillClassName, "CrossBeamPill", Win32Interop.WS_POPUP,
-            0, 0, 176, 124, nint.Zero, nint.Zero, hInst, nint.Zero);
+            0, 0, 164, 86, nint.Zero, nint.Zero, hInst, nint.Zero);
+
+        // Exclude this window from screen capture so live BitBlt always refracts what is truly BEHIND the glass
+        if (_pillHwnd != nint.Zero)
+            Win32Interop.SetWindowDisplayAffinity(_pillHwnd, Win32Interop.WDA_EXCLUDEFROMCAPTURE);
     }
+
+    internal nint WindowHandle => _pillHwnd;
 
     public bool IsExpanded => _stage == PillStage.Expanded;
     public bool IsVisible => _stage is PillStage.EdgeHandle or PillStage.Expanded;
@@ -75,34 +93,35 @@ internal sealed class NativeDropPillWindow : IDisposable
     public WorkAreaRect ComputeHandleRect(WorkAreaRect monitorRect, WorkAreaRect anchorRect, EdgeSide side)
     {
         double scale = Win32Interop.GetMonitorDpiScale(monitorRect);
-        int s18 = Math.Max(14, (int)Math.Round(18 * scale));
-        int s84 = Math.Max(64, (int)Math.Round(84 * scale));
-        int s94 = Math.Max(72, (int)Math.Round(94 * scale));
+        int thick = Math.Max(8, (int)Math.Round(10 * scale));
+        int lenV = Math.Max(46, (int)Math.Round(56 * scale));
+        int lenH = Math.Max(56, (int)Math.Round(68 * scale));
         int pad = Math.Max(8, (int)Math.Round(12 * scale));
 
         if (side == EdgeSide.Top)
         {
             int cx = (anchorRect.Left + anchorRect.Right) / 2;
-            int left = Math.Clamp(cx - s94 / 2, monitorRect.Left + pad, Math.Max(monitorRect.Left + pad, monitorRect.Right - s94 - pad));
-            return new WorkAreaRect(left, monitorRect.Top, left + s94, monitorRect.Top + s18);
+            int left = Math.Clamp(cx - lenH / 2, monitorRect.Left + pad, Math.Max(monitorRect.Left + pad, monitorRect.Right - lenH - pad));
+            return new WorkAreaRect(left, monitorRect.Top, left + lenH, monitorRect.Top + thick);
         }
 
         int cy = (anchorRect.Top + anchorRect.Bottom) / 2;
-        int top = Math.Clamp(cy - s84 / 2, monitorRect.Top + pad, Math.Max(monitorRect.Top + pad, monitorRect.Bottom - s84 - pad));
+        int top = Math.Clamp(cy - lenV / 2, monitorRect.Top + pad, Math.Max(monitorRect.Top + pad, monitorRect.Bottom - lenV - pad));
         return side == EdgeSide.Left
-            ? new WorkAreaRect(monitorRect.Left, top, monitorRect.Left + s18, top + s84)
-            : new WorkAreaRect(monitorRect.Right - s18, top, monitorRect.Right, top + s84);
+            ? new WorkAreaRect(monitorRect.Left, top, monitorRect.Left + thick, top + lenV)
+            : new WorkAreaRect(monitorRect.Right - thick, top, monitorRect.Right, top + lenV);
     }
 
     public WorkAreaRect ComputeTargetPillRect(WorkAreaRect anchorRect, WorkAreaRect monitorRect, EdgeSide side, DeliveryMode mode, IReadOnlyList<BondedDevice> devices)
     {
         double scale = Win32Interop.GetMonitorDpiScale(monitorRect);
-        int w = (int)Math.Round((side == EdgeSide.Top ? 248 : 176) * scale);
+        bool multi = mode == DeliveryMode.AskEveryTime && devices.Count > 1;
+        int devCount = Math.Min(devices.Count, 3);
+        int w = (int)Math.Round((side == EdgeSide.Top ? 220 : 164) * scale);
         int h = (int)Math.Round((side == EdgeSide.Top
-            ? (mode == DeliveryMode.AskEveryTime && devices.Count > 1 ? 104 : 84)
-            : (mode == DeliveryMode.AskEveryTime && devices.Count > 1 ? 54 + Math.Min(devices.Count, 3) * 40 : 124)) * scale);
+            ? (multi ? 82 : 64)
+            : (multi ? 42 + devCount * 34 : 86)) * scale);
 
-        // Flush-docked directly onto the active screen edge (marginPx: 0 horizontally/top), clamped away from corners vertically.
         var raw = MonitorEdgeLocator.ComputePillRect(monitorRect, anchorRect, side, w, h, marginPx: 0);
         if (side != EdgeSide.Top)
         {
@@ -131,6 +150,7 @@ internal sealed class NativeDropPillWindow : IDisposable
     public void ShowEdgeHandle(WorkAreaRect anchorRect, WorkAreaRect monitorRect, EdgeSide side, DeliveryMode mode, IReadOnlyList<BondedDevice> devices, string hintText)
     {
         _dpiScale = Win32Interop.GetMonitorDpiScale(monitorRect);
+        _lastMonitorRect = monitorRect;
         _devices = devices;
         _deliveryMode = mode;
         _currentHint = hintText;
@@ -142,15 +162,19 @@ internal sealed class NativeDropPillWindow : IDisposable
         _stage = PillStage.EdgeHandle;
 
         var target = ComputeHandleRect(monitorRect, anchorRect, side);
-        var from = ComputeFlushSliver(target, side);
+        var expandTarget = ComputeTargetPillRect(anchorRect, monitorRect, side, mode, devices);
+        UpdateBackdropRegion(expandTarget, target, force: true);
+        EnsureBackdropTimer();
 
-        StartAnimation(from, target, durationMs: 145);
+        var from = ComputeOffscreenSlideRect(target, side);
+        StartAnimation(from, target, durationMs: 170);
         Win32Interop.ShowWindow(_pillHwnd, Win32Interop.SW_SHOWNOACTIVATE);
     }
 
     public void ExpandToPill(WorkAreaRect anchorRect, WorkAreaRect monitorRect, EdgeSide side, DeliveryMode mode, IReadOnlyList<BondedDevice> devices, string hintText)
     {
         _dpiScale = Win32Interop.GetMonitorDpiScale(monitorRect);
+        _lastMonitorRect = monitorRect;
         _currentSide = side;
         _deliveryMode = mode;
         _devices = devices;
@@ -158,13 +182,35 @@ internal sealed class NativeDropPillWindow : IDisposable
         _hoveredSlot = -1;
 
         var target = ComputeTargetPillRect(anchorRect, monitorRect, side, mode, devices);
-        var fromRect = _currentPillRect.Width > 0 && _currentPillRect.Height > 0
-            ? _currentPillRect
-            : ComputeFlushSliver(target, side);
+        UpdateBackdropRegion(target, target, force: !_glass.HasBackdrop);
+        EnsureBackdropTimer();
 
+        var fromRect = _stage == PillStage.EdgeHandle && _currentPillRect.Width > 0 && _currentPillRect.Height > 0
+            ? _currentPillRect
+            : ComputeOffscreenSlideRect(target, side);
+
+        _collapsingFromExpanded = false;
         _stage = PillStage.Expanded;
-        StartAnimation(fromRect, target, durationMs: 195);
+        StartAnimation(fromRect, target, durationMs: 220);
         Win32Interop.ShowWindow(_pillHwnd, Win32Interop.SW_SHOWNOACTIVATE);
+    }
+
+    private void UpdateBackdropRegion(WorkAreaRect primary, WorkAreaRect secondary, bool force)
+    {
+        int pad = S(22);
+        int l = Math.Min(primary.Left, secondary.Left) - pad;
+        int t = Math.Min(primary.Top, secondary.Top) - pad;
+        int r = Math.Max(primary.Right, secondary.Right) + pad;
+        int b = Math.Max(primary.Bottom, secondary.Bottom) + pad;
+        if (_lastMonitorRect.Width > 0 && _lastMonitorRect.Height > 0)
+        {
+            l = Math.Max(_lastMonitorRect.Left, l);
+            t = Math.Max(_lastMonitorRect.Top, t);
+            r = Math.Min(_lastMonitorRect.Right, r);
+            b = Math.Min(_lastMonitorRect.Bottom, b);
+        }
+        _backdropRect = new WorkAreaRect(l, t, Math.Max(l + 16, r), Math.Max(t + 16, b));
+        _glass.CaptureBackdrop(_backdropRect.Left, _backdropRect.Top, _backdropRect.Width, _backdropRect.Height, blurRadius: Math.Max(3, S(4)), force: force);
     }
 
     public void UpdateHover(Win32Interop.POINT screenPt, string hintText)
@@ -217,25 +263,34 @@ internal sealed class NativeDropPillWindow : IDisposable
         if (_stage == PillStage.Hidden || _stage == PillStage.Collapsing)
             return;
 
+        StopBackdropTimer();
         if (_currentPillRect.Width <= 2 || _currentPillRect.Height <= 2)
         {
             Hide();
             return;
         }
 
+        // Preserve exact capsule dimensions & corner radius while sliding off-screen — NEVER squish into an oval!
+        _collapsingFromExpanded = _stage == PillStage.Expanded;
+        _fixedCollapseRadius = _collapsingFromExpanded && _currentPillRect.Width >= S(64) && _currentPillRect.Height >= S(42)
+            ? Sf(22f)
+            : Math.Min(_currentPillRect.Width, _currentPillRect.Height) * 0.50f;
         _stage = PillStage.Collapsing;
-        var collapsed = ComputeFlushSliver(_currentPillRect, _currentSide);
-        StartAnimation(_currentPillRect, collapsed, durationMs: 125);
+
+        var slideOut = ComputeOffscreenSlideRect(_currentPillRect, _currentSide);
+        StartAnimation(_currentPillRect, slideOut, durationMs: 175);
     }
 
     public void Hide()
     {
-        Win32Interop.KillTimer(_pillHwnd, AnimTimerId);
+        StopAnimTimer();
+        StopBackdropTimer();
         Win32Interop.ShowWindow(_pillHwnd, Win32Interop.SW_HIDE);
         _stage = PillStage.Hidden;
         _hoveredSlot = -1;
         _dropHoverActive = false;
         _currentPillRect = default;
+        _glass.ClearBackdrop();
     }
 
     private void StartAnimation(WorkAreaRect fromRect, WorkAreaRect toRect, double durationMs)
@@ -247,10 +302,48 @@ internal sealed class NativeDropPillWindow : IDisposable
         _currentPillRect = fromRect;
         _currentProgress = 0.0f;
 
+        if (!_highResTimerActive)
+        {
+            Win32Interop.timeBeginPeriod(1);
+            _highResTimerActive = true;
+        }
+
         RenderFrame();
         Win32Interop.KillTimer(_pillHwnd, AnimTimerId);
         Win32Interop.SetTimer(_pillHwnd, AnimTimerId, 10, nint.Zero);
     }
+
+    private void StopAnimTimer()
+    {
+        Win32Interop.KillTimer(_pillHwnd, AnimTimerId);
+        if (_highResTimerActive)
+        {
+            Win32Interop.timeEndPeriod(1);
+            _highResTimerActive = false;
+        }
+    }
+
+    private void EnsureBackdropTimer()
+    {
+        if (_backdropTimerActive) return;
+        _backdropTimerActive = true;
+        Win32Interop.SetTimer(_pillHwnd, BackdropTimerId, 33, nint.Zero);
+    }
+
+    private void StopBackdropTimer()
+    {
+        if (!_backdropTimerActive) return;
+        _backdropTimerActive = false;
+        Win32Interop.KillTimer(_pillHwnd, BackdropTimerId);
+    }
+
+    private static WorkAreaRect ComputeOffscreenSlideRect(WorkAreaRect rect, EdgeSide side) =>
+        side switch
+        {
+            EdgeSide.Top => new WorkAreaRect(rect.Left, rect.Top - rect.Height, rect.Right, rect.Top),
+            EdgeSide.Left => new WorkAreaRect(rect.Left - rect.Width, rect.Top, rect.Left, rect.Bottom),
+            _ => new WorkAreaRect(rect.Right, rect.Top, rect.Right + rect.Width, rect.Bottom)
+        };
 
     private static WorkAreaRect ComputeFlushSliver(WorkAreaRect rect, EdgeSide side) =>
         side switch
@@ -262,64 +355,87 @@ internal sealed class NativeDropPillWindow : IDisposable
 
     private void RenderFrame()
     {
-        int w = Math.Max(2, _currentPillRect.Width);
-        int h = Math.Max(2, _currentPillRect.Height);
+        int cw = Math.Max(2, _currentPillRect.Width);
+        int ch = Math.Max(2, _currentPillRect.Height);
 
         if (_stage == PillStage.EdgeHandle)
-            _windowAlpha = (byte)Math.Round(135 + 120 * Math.Clamp(_currentProgress * 1.4f, 0f, 1f));
+            _windowAlpha = (byte)Math.Round(Math.Clamp(95 + 160 * _currentProgress, 0, 255));
+        else if (_stage == PillStage.Expanded)
+            _windowAlpha = (byte)Math.Round(Math.Clamp(135 + 120 * _currentProgress, 0, 255));
         else if (_stage == PillStage.Collapsing)
-            _windowAlpha = (byte)Math.Round(255 * (1f - _currentProgress));
+            _windowAlpha = (byte)Math.Round(Math.Clamp(255 * (1f - _currentProgress * _currentProgress), 0, 255));
         else
             _windowAlpha = 255;
 
-        float radius = _stage == PillStage.Expanded && w >= S(72) && h >= S(48)
-            ? Sf(14f)
-            : Math.Min(Sf(9f), Math.Min(w, h) * 0.55f);
+        int pad = S(ShadowPadDip);
+        int padL = _currentSide == EdgeSide.Left ? 0 : pad;
+        int padR = _currentSide == EdgeSide.Right ? 0 : pad;
+        int padT = _currentSide == EdgeSide.Top ? 0 : pad;
+        int padB = pad;
 
-        uint fillColor = _stage == PillStage.EdgeHandle || _stage == PillStage.Collapsing
-            ? 0xEA252F44u
-            : (_dropHoverActive ? 0xF4161C30u : 0xEE111623u);
+        int dstX = _currentPillRect.Left - padL;
+        int dstY = _currentPillRect.Top - padT;
+        int winW = cw + padL + padR;
+        int winH = ch + padT + padB;
 
-        uint rimColor = _stage == PillStage.Expanded
-            ? (_dropHoverActive ? 0xE06C68FFu : 0x52FFFFFFu)
-            : 0x68FFFFFFu;
+        bool renderAsExpanded = _stage == PillStage.Expanded || (_stage == PillStage.Collapsing && _collapsingFromExpanded);
+        float radius = _stage == PillStage.Collapsing
+            ? _fixedCollapseRadius
+            : (renderAsExpanded && cw >= S(48) && ch >= S(42) ? Sf(22f) : Math.Min(cw, ch) * 0.50f);
 
-        RenderLayeredDock(_pillHwnd, _currentPillRect.Left, _currentPillRect.Top, w, h, _currentSide, _windowAlpha, radius, Sf(1.15f), fillColor, rimColor, g =>
-        {
-            if (_stage == PillStage.EdgeHandle || _stage == PillStage.Collapsing)
+        RenderOpticalLayeredWindow(
+            _pillHwnd, dstX, dstY, winW, winH,
+            padL, padT, cw, ch,
+            _currentSide, _windowAlpha, radius,
+            isExpanded: renderAsExpanded,
+            hoverHighlight: _dropHoverActive && _stage == PillStage.Expanded,
+            g =>
             {
-                DrawSnapHandleGrip(g, w, h, 1.0f);
-            }
-            else if (_stage == PillStage.Expanded)
-            {
-                float contentAlpha = Math.Clamp((_currentProgress - 0.14f) / 0.65f, 0f, 1f);
-                if (contentAlpha <= 0.04f || w < S(90) || h < S(48))
-                    DrawSnapHandleGrip(g, w, h, 1f - _currentProgress);
-                else
-                    DrawExpandedDrawer(g, w, h, contentAlpha);
-            }
-        });
+                if (_stage == PillStage.EdgeHandle)
+                {
+                    DrawMinimalHandleGrip(g, padL, padT, cw, ch);
+                }
+                else if (_stage == PillStage.Collapsing)
+                {
+                    if (_collapsingFromExpanded)
+                    {
+                        float fade = Math.Clamp(1f - _currentProgress * 1.15f, 0f, 1f);
+                        if (fade > 0.03f)
+                            DrawMinimalContent(g, padL, padT, cw, ch, fade);
+                    }
+                    else
+                    {
+                        DrawMinimalHandleGrip(g, padL, padT, cw, ch);
+                    }
+                }
+                else if (_stage == PillStage.Expanded)
+                {
+                    float contentAlpha = Math.Clamp((_currentProgress - 0.25f) / 0.55f, 0f, 1f);
+                    if (contentAlpha > 0.03f)
+                        DrawMinimalContent(g, padL, padT, cw, ch, contentAlpha);
+                }
+            });
     }
 
-    private void DrawSnapHandleGrip(nint g, int w, int h, float alpha)
+    private void DrawMinimalHandleGrip(nint g, int ox, int oy, int w, int h)
     {
         if (w < 6 || h < 6) return;
-        // Subtle Win11-style frosted inner pill grip line inside the docked tab
-        uint col = MultiplyAlpha(0xCCE6EEFAu, alpha);
+        bool lightBg = _glass.IsLightBackdrop;
+        uint col = lightBg ? 0x990F172Au : 0xCCFFFFFFu;
         Win32Interop.GdipCreateSolidFill(col, out nint barBrush);
 
         nint grip;
         if (_currentSide == EdgeSide.Top)
         {
-            float gw = Math.Max(Sf(16f), Math.Min(Sf(32f), w * 0.36f));
-            float gh = Math.Min(Sf(3.5f), Math.Max(2f, h * 0.24f));
-            grip = Win32Interop.CreateRoundedPath((w - gw) / 2f, (h - gh) / 2f, gw, gh, gh / 2f);
+            float gw = Math.Max(Sf(16f), Math.Min(Sf(26f), w * 0.42f));
+            float gh = Sf(2.5f);
+            grip = Win32Interop.CreateRoundedPath(ox + (w - gw) / 2f, oy + (h - gh) / 2f, gw, gh, gh / 2f);
         }
         else
         {
-            float gw = Math.Min(Sf(3.5f), Math.Max(2f, w * 0.24f));
-            float gh = Math.Max(Sf(16f), Math.Min(Sf(30f), h * 0.38f));
-            grip = Win32Interop.CreateRoundedPath((w - gw) / 2f, (h - gh) / 2f, gw, gh, gw / 2f);
+            float gw = Sf(2.5f);
+            float gh = Math.Max(Sf(16f), Math.Min(Sf(24f), h * 0.44f));
+            grip = Win32Interop.CreateRoundedPath(ox + (w - gw) / 2f, oy + (h - gh) / 2f, gw, gh, gw / 2f);
         }
 
         Win32Interop.GdipFillPath(g, barBrush, grip);
@@ -327,40 +443,41 @@ internal sealed class NativeDropPillWindow : IDisposable
         Win32Interop.GdipDeleteBrush(barBrush);
     }
 
-    private void DrawExpandedDrawer(nint g, int w, int h, float alpha)
+    private void DrawMinimalContent(nint g, int ox, int oy, int w, int h, float alpha)
     {
         _slotRects.Clear();
 
+        // Neutral adaptive ink (dark glass = crisp white ink, light glass = deep slate ink)
+        bool lightText = !_glass.IsLightBackdrop;
+        uint fgPrimary = lightText ? 0xFFFFFFFFu : 0xFF0F172Au;
+        uint fgMuted = lightText ? 0xD8F1F5F9u : 0xC8334155u;
+
         int padX = S(14);
-        int iconSize = S(17);
-        int topY = _currentSide == EdgeSide.Top ? S(11) : S(13);
-
-        if (_gpLogoBitmap != nint.Zero)
-            Win32Interop.GdipDrawImageRectI(g, _gpLogoBitmap, padX, topY, iconSize, iconSize);
-
-        int titleX = _gpLogoBitmap != nint.Zero ? padX + iconSize + S(7) : padX;
-        DrawText(g, "CrossBeam", 11.5f, bold: true, MultiplyAlpha(0xFF94A3B8u, alpha),
-            new Win32Interop.RectF(titleX, topY - Sf(1f), w - titleX - padX, Sf(19f)), center: false);
+        int iconSz = S(15);
 
         if (_devices.Count == 0)
         {
-            DrawCenteredLabel(g, padX, S(40), w - padX * 2, h - S(52), "Pair phone first", 12.5f, 0xFFFCD34Du, alpha);
+            DrawCrispText(g, "No phone paired", 12f, bold: true, MultiplyAlpha(fgPrimary, alpha),
+                new Win32Interop.RectF(ox + padX, oy + S(10), w - padX * 2, h - S(20)), center: true, lightText);
             return;
         }
 
         if (_deliveryMode == DeliveryMode.AskEveryTime && _devices.Count > 1)
         {
             int count = Math.Min(_devices.Count, 3);
+            DrawCrispText(g, "Send to", 10.5f, bold: true, MultiplyAlpha(fgMuted, alpha),
+                new Win32Interop.RectF(ox + padX, oy + S(10), w - padX * 2, S(16)), center: true, lightText);
+
             if (_currentSide == EdgeSide.Top)
             {
                 int gap = S(6);
-                int slotW = Math.Max(S(36), (w - padX * 2 - (count - 1) * gap) / count);
+                int slotW = Math.Max(S(38), (w - padX * 2 - (count - 1) * gap) / count);
                 for (int i = 0; i < count; i++)
                 {
                     int sx = padX + i * (slotW + gap);
-                    int sy = S(36);
-                    int sh = Math.Max(S(26), h - S(46));
-                    DrawMultiDeviceSlot(g, sx, sy, slotW, sh, _devices[i].Name, i == _hoveredSlot, alpha);
+                    int sy = S(32);
+                    int sh = Math.Max(S(26), h - S(42));
+                    DrawNeutralSlot(g, ox + sx, oy + sy, slotW, sh, _devices[i].Name, i == _hoveredSlot, alpha, lightText);
                     _slotRects.Add((i, new Win32Interop.RECT { Left = sx, Top = sy, Right = sx + slotW, Bottom = sy + sh }, _devices[i].Id));
                 }
             }
@@ -369,11 +486,11 @@ internal sealed class NativeDropPillWindow : IDisposable
                 for (int i = 0; i < count; i++)
                 {
                     int sx = padX;
-                    int sy = S(40) + i * S(40);
-                    int sw = Math.Max(S(32), w - padX * 2);
-                    int sh = S(34);
+                    int sy = S(32) + i * S(34);
+                    int sw = Math.Max(S(36), w - padX * 2);
+                    int sh = S(28);
                     if (sy + sh > h - S(8)) break;
-                    DrawMultiDeviceSlot(g, sx, sy, sw, sh, _devices[i].Name, i == _hoveredSlot, alpha);
+                    DrawNeutralSlot(g, ox + sx, oy + sy, sw, sh, _devices[i].Name, i == _hoveredSlot, alpha, lightText);
                     _slotRects.Add((i, new Win32Interop.RECT { Left = sx, Top = sy, Right = sx + sw, Bottom = sy + sh }, _devices[i].Id));
                 }
             }
@@ -381,78 +498,109 @@ internal sealed class NativeDropPillWindow : IDisposable
         }
 
         string target = _deliveryMode == DeliveryMode.AllDevices
-            ? $"Drop to All ({_devices.Count})"
-            : $"Drop to {(_devices.FirstOrDefault(d => d.IsDefault) ?? _devices[0]).Name}";
+            ? $"All {_devices.Count} phones"
+            : (_devices.FirstOrDefault(d => d.IsDefault) ?? _devices[0]).Name;
+
+        string chipText = _dropHoverActive ? "Release to send" : _currentHint;
 
         if (_currentSide == EdgeSide.Top)
         {
-            int chipW = Math.Min(S(96), w / 3);
-            DrawText(g, target, 13.5f, bold: true, MultiplyAlpha(0xFFF8FAFCu, alpha),
-                new Win32Interop.RectF(padX, S(38), w - padX * 2 - chipW - S(8), S(28)), center: false);
-            DrawPayloadChip(g, w - padX - chipW, S(40), chipW, S(24), _currentHint, _dropHoverActive, alpha);
+            int topY = oy + (h - iconSz) / 2;
+            if (_gpLogoBitmap != nint.Zero)
+                Win32Interop.GdipDrawImageRectI(g, _gpLogoBitmap, ox + padX, topY, iconSz, iconSz);
+
+            int textX = ox + (_gpLogoBitmap != nint.Zero ? padX + iconSz + S(7) : padX);
+            int chipW = Math.Min(S(92), Math.Max(S(56), w * 2 / 5));
+            DrawCrispText(g, target, 12.5f, bold: true, MultiplyAlpha(fgPrimary, alpha),
+                new Win32Interop.RectF(textX, oy + S(8), Math.Max(20, ox + w - textX - padX - chipW - S(8)), h - S(16)), center: false, lightText);
+            DrawNeutralChip(g, ox + w - padX - chipW, oy + (h - S(26)) / 2, chipW, S(26), chipText, _dropHoverActive, alpha, lightText);
         }
         else
         {
-            DrawText(g, target, 14f, bold: true, MultiplyAlpha(0xFFF8FAFCu, alpha),
-                new Win32Interop.RectF(padX, S(42), w - padX * 2, S(28)), center: true);
+            // Minimal two-line vertical glass card: [logo  Target  •] / [clean hint chip]
+            int topY = oy + S(15);
+            if (_gpLogoBitmap != nint.Zero)
+                Win32Interop.GdipDrawImageRectI(g, _gpLogoBitmap, ox + padX, topY + S(2), iconSz, iconSz);
 
-            int chipW = Math.Max(S(80), w - padX * 2 - S(12));
-            string chipText = _dropHoverActive ? $"Release · {_currentHint}" : _currentHint;
-            DrawPayloadChip(g, (w - chipW) / 2, S(78), chipW, S(28), chipText, _dropHoverActive, alpha);
+            uint dotCol = _devices.Count > 0 ? 0xFF2FD68Au : 0xFFF5B94Cu;
+            Win32Interop.GdipCreateSolidFill(MultiplyAlpha(dotCol, alpha), out nint dotBr);
+            float dotSz = Sf(6f);
+            Win32Interop.GdipFillEllipse(g, dotBr, ox + w - padX - dotSz, topY + (S(19) - dotSz) / 2f, dotSz, dotSz);
+            Win32Interop.GdipDeleteBrush(dotBr);
+
+            int tx = ox + (_gpLogoBitmap != nint.Zero ? padX + iconSz + S(7) : padX);
+            int tw = Math.Max(24, ox + w - tx - padX - S(12));
+            DrawCrispText(g, target, 13f, bold: true, MultiplyAlpha(fgPrimary, alpha),
+                new Win32Interop.RectF(tx, topY, tw, S(19)), center: false, lightText);
+
+            int chipW = Math.Max(S(80), w - padX * 2);
+            DrawNeutralChip(g, ox + padX, oy + S(44), chipW, S(28), chipText, _dropHoverActive, alpha, lightText);
         }
     }
 
-    private void DrawMultiDeviceSlot(nint g, int x, int y, int w, int h, string name, bool hovered, float alpha)
+    private void DrawNeutralSlot(nint g, int x, int y, int w, int h, string name, bool hovered, float alpha, bool lightText)
     {
-        uint fill = hovered ? 0x486C68FFu : 0x1AFFFFFFu;
-        uint border = hovered ? 0xDE8B87FFu : 0x32FFFFFFu;
-
-        nint path = Win32Interop.CreateRoundedPath(x, y, w, h, Sf(9f));
-        Win32Interop.GdipCreateSolidFill(MultiplyAlpha(fill, alpha), out nint brush);
-        Win32Interop.GdipCreatePen1(MultiplyAlpha(border, alpha), Sf(1.1f), 2, out nint pen);
-        Win32Interop.GdipFillPath(g, brush, path);
-        Win32Interop.GdipDrawPath(g, pen, path);
-        Win32Interop.GdipDeletePen(pen);
-        Win32Interop.GdipDeleteBrush(brush);
-        Win32Interop.GdipDeletePath(path);
-
-        DrawText(g, name, 12f, bold: hovered, MultiplyAlpha(0xFFF8FAFCu, alpha),
-            new Win32Interop.RectF(x + S(8), y + S(2), Math.Max(10, w - S(16)), Math.Max(10, h - S(4))), center: true);
-    }
-
-    private void DrawPayloadChip(nint g, int x, int y, int w, int h, string text, bool highlighted, float alpha)
-    {
-        uint fill = highlighted ? 0x466C68FFu : 0x226C68FFu;
-        uint border = highlighted ? 0xCD8B87FFu : 0x5A6C68FFu;
+        uint fill = hovered
+            ? (lightText ? 0x52FFFFFFu : 0x360F172Au)
+            : (lightText ? 0x1EFFFFFFu : 0x160F172Au);
+        uint border = hovered
+            ? (lightText ? 0xCCFFFFFFu : 0x660F172Au)
+            : (lightText ? 0x42FFFFFFu : 0x260F172Au);
 
         nint path = Win32Interop.CreateRoundedPath(x, y, w, h, h / 2f);
         Win32Interop.GdipCreateSolidFill(MultiplyAlpha(fill, alpha), out nint brush);
-        Win32Interop.GdipCreatePen1(MultiplyAlpha(border, alpha), Sf(1f), 2, out nint pen);
+        Win32Interop.GdipCreatePen1(MultiplyAlpha(border, alpha), Sf(1.0f), 2, out nint pen);
         Win32Interop.GdipFillPath(g, brush, path);
         Win32Interop.GdipDrawPath(g, pen, path);
         Win32Interop.GdipDeletePen(pen);
         Win32Interop.GdipDeleteBrush(brush);
         Win32Interop.GdipDeletePath(path);
 
-        DrawText(g, text, 11.5f, bold: highlighted, MultiplyAlpha(highlighted ? 0xFFFFFFFFu : 0xFFC7D2FEu, alpha),
-            new Win32Interop.RectF(x + S(6), y, Math.Max(8, w - S(12)), h), center: true);
+        uint col = lightText ? 0xFFFFFFFFu : 0xFF0F172Au;
+        DrawCrispText(g, name, 11.5f, bold: hovered, MultiplyAlpha(col, alpha),
+            new Win32Interop.RectF(x + S(8), y, Math.Max(10, w - S(16)), h), center: true, lightText);
     }
 
-    private void DrawCenteredLabel(nint g, int x, int y, int w, int h, string text, float dipSize, uint color, float alpha)
+    private void DrawNeutralChip(nint g, int x, int y, int w, int h, string text, bool highlighted, float alpha, bool lightText)
     {
-        DrawText(g, text, dipSize, bold: true, MultiplyAlpha(color, alpha),
-            new Win32Interop.RectF(x, y, w, h), center: true);
+        uint fill = highlighted
+            ? (lightText ? 0x48FFFFFFu : 0x300F172Au)
+            : (lightText ? 0x1FFFFFFFu : 0x160F172Au);
+        uint border = highlighted
+            ? (lightText ? 0xD8FFFFFFu : 0x660F172Au)
+            : (lightText ? 0x48FFFFFFu : 0x280F172Au);
+
+        nint path = Win32Interop.CreateRoundedPath(x, y, w, h, h / 2f);
+        Win32Interop.GdipCreateSolidFill(MultiplyAlpha(fill, alpha), out nint brush);
+        Win32Interop.GdipCreatePen1(MultiplyAlpha(border, alpha), Sf(1.0f), 2, out nint pen);
+        Win32Interop.GdipFillPath(g, brush, path);
+        Win32Interop.GdipDrawPath(g, pen, path);
+        Win32Interop.GdipDeletePen(pen);
+        Win32Interop.GdipDeleteBrush(brush);
+        Win32Interop.GdipDeletePath(path);
+
+        uint fg = lightText ? 0xFFFFFFFFu : 0xFF0F172Au;
+        DrawCrispText(g, text, 11f, bold: highlighted, MultiplyAlpha(fg, alpha),
+            new Win32Interop.RectF(x + S(8), y, Math.Max(10, w - S(16)), h), center: true, lightText);
     }
 
-    private void DrawText(nint g, string text, float dipSize, bool bold, uint argb, Win32Interop.RectF rect, bool center)
+    private void DrawCrispText(nint g, string text, float dipSize, bool bold, uint argb, Win32Interop.RectF rect, bool center, bool lightText)
     {
-        if (_fontFamily == nint.Zero) return;
+        if (_fontFamily == nint.Zero || string.IsNullOrEmpty(text)) return;
         Win32Interop.GdipCreateFont(_fontFamily, Sf(dipSize), bold ? 1 : 0, 2, out nint font);
-        Win32Interop.GdipCreateStringFormat(0, 0, out nint fmt);
+        Win32Interop.GdipCreateStringFormat(Win32Interop.StringFormatFlagsNoWrap, 0, out nint fmt);
         Win32Interop.GdipSetStringFormatAlign(fmt, center ? 1 : 0);
         Win32Interop.GdipSetStringFormatLineAlign(fmt, 1);
-        Win32Interop.GdipCreateSolidFill(argb, out nint brush);
+        Win32Interop.GdipSetStringFormatTrimming(fmt, Win32Interop.StringTrimmingEllipsisCharacter);
 
+        // Soft legibility shadow so text stays crisp over moving glass
+        uint shCol = MultiplyAlpha(lightText ? 0x36000000u : 0x36FFFFFFu, ((argb >> 24) & 0xFF) / 255f);
+        var shRect = new Win32Interop.RectF(rect.X, rect.Y + Sf(0.6f), rect.Width, rect.Height);
+        Win32Interop.GdipCreateSolidFill(shCol, out nint shBrush);
+        Win32Interop.GdipDrawString(g, text, text.Length, font, ref shRect, fmt, shBrush);
+        Win32Interop.GdipDeleteBrush(shBrush);
+
+        Win32Interop.GdipCreateSolidFill(argb, out nint brush);
         Win32Interop.GdipDrawString(g, text, text.Length, font, ref rect, fmt, brush);
 
         Win32Interop.GdipDeleteBrush(brush);
@@ -471,7 +619,11 @@ internal sealed class NativeDropPillWindow : IDisposable
     {
         try
         {
-            foreach (var file in new[] { "tray.ico", "app.ico" })
+            string pngPath = Path.Combine(AppContext.BaseDirectory, "Assets", "icon-192.png");
+            if (File.Exists(pngPath) && Win32Interop.GdipLoadImageFromFile(pngPath, out nint pngBmp) == 0 && pngBmp != nint.Zero)
+                return pngBmp;
+
+            foreach (var file in new[] { "app.ico", "tray.ico" })
             {
                 string icoPath = Path.Combine(AppContext.BaseDirectory, file);
                 if (!File.Exists(icoPath)) continue;
@@ -489,9 +641,11 @@ internal sealed class NativeDropPillWindow : IDisposable
         return nint.Zero;
     }
 
-    private static void RenderLayeredDock(
-        nint hwnd, int dstX, int dstY, int w, int h, EdgeSide side,
-        byte windowAlpha, float radius, float strokePx, uint fillArgb, uint rimArgb,
+    private void RenderOpticalLayeredWindow(
+        nint hwnd, int dstX, int dstY, int winW, int winH,
+        int ox, int oy, int cw, int ch, EdgeSide side,
+        byte windowAlpha, float radius,
+        bool isExpanded, bool hoverHighlight,
         Action<nint> drawAction)
     {
         nint screenDc = Win32Interop.GetDC(nint.Zero);
@@ -501,51 +655,30 @@ internal sealed class NativeDropPillWindow : IDisposable
             bmiHeader = new Win32Interop.BITMAPINFOHEADER
             {
                 biSize = (uint)Marshal.SizeOf<Win32Interop.BITMAPINFOHEADER>(),
-                biWidth = w,
-                biHeight = -h,
+                biWidth = winW,
+                biHeight = -winH,
                 biPlanes = 1,
                 biBitCount = 32
             }
         };
 
-        nint dib = Win32Interop.CreateDIBSection(memDc, ref bmi, 0, out _, nint.Zero, 0);
+        nint dib = Win32Interop.CreateDIBSection(memDc, ref bmi, 0, out nint bitsPtr, nint.Zero, 0);
         nint old = Win32Interop.SelectObject(memDc, dib);
 
+        _glass.RenderOpticalCapsule(bitsPtr, winW, winH, dstX, dstY, ox, oy, cw, ch, side, radius, isExpanded, hoverHighlight);
+
         Win32Interop.GdipCreateFromHDC(memDc, out nint g);
-        Win32Interop.GdipSetSmoothingMode(g, 4);
-        Win32Interop.GdipSetTextRenderingHint(g, 3 /* AntiAliasGridFit */);
+        Win32Interop.GdipSetSmoothingMode(g, 4 /* AntiAlias */);
+        Win32Interop.GdipSetTextRenderingHint(g, 4 /* AntiAlias — silky smooth on alpha-layered glass */);
         Win32Interop.GdipSetPixelOffsetMode(g, 4 /* HighQuality */);
         Win32Interop.GdipSetInterpolationMode(g, 7 /* HighQualityBicubic */);
-        Win32Interop.GdipGraphicsClear(g, 0x00000000);
-
-        float rTL = side switch { EdgeSide.Top => 0f, EdgeSide.Left => 0f, _ => radius };
-        float rTR = side switch { EdgeSide.Top => 0f, EdgeSide.Left => radius, _ => 0f };
-        float rBR = side switch { EdgeSide.Top => radius, EdgeSide.Left => radius, _ => 0f };
-        float rBL = side switch { EdgeSide.Top => radius, EdgeSide.Left => 0f, _ => radius };
-
-        // Extend 0.75px past the screen-touching edge so its stroke stays off-screen while inner borders remain razor sharp.
-        (float bx, float by, float bw, float bh) = side switch
-        {
-            EdgeSide.Top => (0.75f, -0.75f, w - 1.5f, (float)h),
-            EdgeSide.Left => (-0.75f, 0.75f, (float)w, h - 1.5f),
-            _ => (0.75f, 0.75f, (float)w, h - 1.5f)
-        };
-
-        nint bgPath = Win32Interop.CreateSelectiveRoundedPath(bx, by, Math.Max(2f, bw), Math.Max(2f, bh), rTL, rTR, rBR, rBL);
-        Win32Interop.GdipCreateSolidFill(fillArgb, out nint bgBrush);
-        Win32Interop.GdipCreatePen1(rimArgb, strokePx, 2, out nint borderPen);
-        Win32Interop.GdipFillPath(g, bgBrush, bgPath);
-        Win32Interop.GdipDrawPath(g, borderPen, bgPath);
-        Win32Interop.GdipDeletePen(borderPen);
-        Win32Interop.GdipDeleteBrush(bgBrush);
-        Win32Interop.GdipDeletePath(bgPath);
 
         drawAction(g);
         Win32Interop.GdipDeleteGraphics(g);
 
         var ptDst = new Win32Interop.POINT { x = dstX, y = dstY };
         var ptZero = new Win32Interop.POINT { x = 0, y = 0 };
-        var size = new Win32Interop.SIZE { cx = w, cy = h };
+        var size = new Win32Interop.SIZE { cx = winW, cy = winH };
         var blend = new Win32Interop.BLENDFUNCTION
         {
             BlendOp = Win32Interop.AC_SRC_OVER,
@@ -576,14 +709,48 @@ internal sealed class NativeDropPillWindow : IDisposable
         _classesRegistered = true;
     }
 
+    private static float SilkyEaseOut(float t)
+    {
+        if (t <= 0f) return 0f;
+        if (t >= 1f) return 1f;
+        // Critically-damped smooth fluid ease (no jitter, no clunky bounce)
+        float inv = 1f - t;
+        return 1f - inv * inv * inv * inv;
+    }
+
     private nint PillWndProc(nint hWnd, uint msg, nint wParam, nint lParam)
     {
+        if (msg == Win32Interop.WM_TIMER && wParam == BackdropTimerId)
+        {
+            if (_stage is PillStage.EdgeHandle or PillStage.Expanded && _backdropRect.Width > 0)
+            {
+                bool changed = _glass.CaptureBackdrop(
+                    _backdropRect.Left, _backdropRect.Top,
+                    _backdropRect.Width, _backdropRect.Height,
+                    blurRadius: Math.Max(3, S(4)), force: false);
+                if (changed)
+                    RenderFrame();
+            }
+            return nint.Zero;
+        }
+
         if (msg == Win32Interop.WM_TIMER && wParam == AnimTimerId)
         {
             double elapsedMs = (Stopwatch.GetTimestamp() - _animStartTimestamp) * 1000.0 / Stopwatch.Frequency;
             float t = Math.Clamp((float)(elapsedMs / _animDurationMs), 0f, 1f);
-            float ease = 1f - (1f - t) * (1f - t) * (1f - t);
+            float ease = _stage == PillStage.Collapsing
+                ? t * t * (3f - 2f * t)
+                : SilkyEaseOut(t);
             _currentProgress = ease;
+
+            // Keep live backdrop moving even during the opening/expanding morph
+            if (_stage is PillStage.EdgeHandle or PillStage.Expanded && _backdropRect.Width > 0)
+            {
+                _glass.CaptureBackdrop(
+                    _backdropRect.Left, _backdropRect.Top,
+                    _backdropRect.Width, _backdropRect.Height,
+                    blurRadius: Math.Max(3, S(4)), force: false);
+            }
 
             int l = (int)Math.Round(_animFromRect.Left + (_animToRect.Left - _animFromRect.Left) * ease);
             int top = (int)Math.Round(_animFromRect.Top + (_animToRect.Top - _animFromRect.Top) * ease);
@@ -597,12 +764,13 @@ internal sealed class NativeDropPillWindow : IDisposable
             {
                 _currentPillRect = _animToRect;
                 _currentProgress = 1.0f;
-                Win32Interop.KillTimer(hWnd, AnimTimerId);
+                StopAnimTimer();
                 if (_stage == PillStage.Collapsing)
                 {
                     Win32Interop.ShowWindow(hWnd, Win32Interop.SW_HIDE);
                     _stage = PillStage.Hidden;
                     _currentPillRect = default;
+                    _glass.ClearBackdrop();
                 }
                 else
                 {
@@ -616,7 +784,9 @@ internal sealed class NativeDropPillWindow : IDisposable
 
     public void Dispose()
     {
-        Win32Interop.KillTimer(_pillHwnd, AnimTimerId);
+        StopAnimTimer();
+        StopBackdropTimer();
+        _glass.Dispose();
         if (_gpLogoBitmap != nint.Zero) Win32Interop.GdipDisposeImage(_gpLogoBitmap);
         if (_fontFamily != nint.Zero) Win32Interop.GdipDeleteFontFamily(_fontFamily);
         if (_pillHwnd != nint.Zero) Win32Interop.DestroyWindow(_pillHwnd);

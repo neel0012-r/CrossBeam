@@ -9,6 +9,7 @@ namespace CrossBeam.UI.Pages;
 public sealed partial class DevicesPage : Page
 {
     private long _lastRevision = -1;
+    private bool _loadingDelivery;
 
     public DevicesPage()
     {
@@ -30,32 +31,66 @@ public sealed partial class DevicesPage : Page
         if (_lastRevision == state.Revision)
             return;
         _lastRevision = state.Revision;
-        Render(state.Devices);
+        _loadingDelivery = true;
+        DefaultDeliveryCombo.SelectedIndex = Math.Clamp((int)state.Settings.DeliveryMode, 0, 2);
+        _loadingDelivery = false;
+        Render(state.Devices, state.OnlineDeviceIds, state.Settings.DeliveryMode);
     }
 
-    private void Render(List<BondedDevice> devices)
+    private async void DefaultDeliveryCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        SlotSubtitle.Text = $"{devices.Count} of 3 lifetime device slots used";
+        if (_loadingDelivery) return;
+        var next = WorkerClient.Instance.LatestState.Settings.CloneNormalized();
+        next.DeliveryMode = (DeliveryMode)Math.Clamp(DefaultDeliveryCombo.SelectedIndex, 0, 2);
+        await WorkerClient.Instance.SendCommandAsync(IpcCommand.UpdateSettings, next);
+    }
+
+    private void Render(List<BondedDevice> devices, List<string> onlineIds, DeliveryMode deliveryMode)
+    {
+        var onlineSet = new HashSet<string>(onlineIds ?? [], StringComparer.Ordinal);
+        SlotSubtitle.Text = $"{devices.Count} of 3 lifetime device slots used · {onlineSet.Count} online";
         DevicesListPanel.Children.Clear();
         NoDevicesText.Visibility = devices.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
+        bool singleDefaultMode = deliveryMode == DeliveryMode.DefaultDevice;
+
         foreach (var dev in devices)
         {
+            bool isOnline = onlineSet.Contains(dev.Id);
             var card = new Border { Style = (Style)Application.Current.Resources["SettingsCardStyle"] };
             var grid = new Grid { ColumnSpacing = 12 };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var left = new StackPanel { Spacing = 4 };
-            left.Children.Add(new TextBlock
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(new Border
             {
-                Text = dev.IsDefault ? $"{dev.Name}  ·  Default Target" : dev.Name,
+                Width = 8,
+                Height = 8,
+                CornerRadius = new CornerRadius(4),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                    isOnline ? Windows.UI.Color.FromArgb(255, 47, 214, 138) : Windows.UI.Color.FromArgb(255, 115, 125, 145))
+            });
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = singleDefaultMode && dev.IsDefault ? $"{dev.Name}  ·  Default target" : dev.Name,
                 FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
                 FontSize = 15
             });
+            left.Children.Add(titleRow);
+
+            string statusTxt = isOnline ? "Online now" : $"Offline · Last active {dev.LastSeenUtc.ToLocalTime():g}";
+            string modeNote = deliveryMode switch
+            {
+                DeliveryMode.AllDevices => " · Receives all drops",
+                DeliveryMode.AskEveryTime => " · Shown on drop",
+                _ => ""
+            };
             left.Children.Add(new TextBlock
             {
-                Text = $"Bonded {dev.CreatedUtc.ToLocalTime():d} · Last active {dev.LastSeenUtc.ToLocalTime():g}",
+                Text = $"{statusTxt}{modeNote}",
                 FontSize = 12,
                 Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"]
             });
@@ -63,7 +98,7 @@ public sealed partial class DevicesPage : Page
             grid.Children.Add(left);
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
-            if (!dev.IsDefault)
+            if (singleDefaultMode && !dev.IsDefault)
             {
                 var defBtn = new Button { Content = "Set Default" };
                 defBtn.Click += async (_, _) =>

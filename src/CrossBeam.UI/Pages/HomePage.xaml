@@ -16,15 +16,14 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <Image x:Name="HomeLogoImg" Grid.Column="0" Width="54" Height="54" VerticalAlignment="Center" />
+                    <Image x:Name="HomeLogoImg" Grid.Column="0" Width="46" Height="46" VerticalAlignment="Center" />
 
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock x:Name="PcTitleText" Text="My PC" Style="{ThemeResource SubtitleTextBlockStyle}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                             <Button Content="Rename" Padding="8,2" FontSize="11" VerticalAlignment="Center" Click="RenamePcBtn_Click" />
                         </StackPanel>
-                        <TextBlock x:Name="NetworkSummaryText" Text="Preparing Wi-Fi portal..." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="13" TextTrimming="CharacterEllipsis" />
-                        <TextBlock x:Name="EdgeSummaryText" Text="Screen edge: Right" Foreground="#38BDF8" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="NetworkSummaryText" Text="Preparing Wi-Fi portal..." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12.5" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
 
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
@@ -65,8 +64,8 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Spacing="2">
-                                <TextBlock Text="Connect your phone" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="16" />
-                                <TextBlock Text="Scan once with your phone camera, then save to Home Screen." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
+                                <TextBlock Text="Connect your phone" Style="{ThemeResource BodyStrongTextBlockStyle}" FontSize="15" />
+                                <TextBlock Text="Scan once with your phone camera." Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" TextWrapping="Wrap" />
                             </StackPanel>
                             <Button
                                 x:Name="QrHelpBtn"
@@ -140,10 +139,16 @@
                             </StackPanel>
                         </Border>
 
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button Content="Send Files..." Style="{ThemeResource AccentButtonStyle}" Click="PickFilesBtn_Click" />
-                            <Button Content="Ring Phone" Click="PingPhoneBtn_Click" />
-                        </StackPanel>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="RecipientCombo" Grid.Column="0" HorizontalAlignment="Stretch" ToolTipService.ToolTip="Choose which paired phone receives Quick Send files" />
+                            <Button Grid.Column="1" Content="Send Files..." Style="{ThemeResource AccentButtonStyle}" Click="PickFilesBtn_Click" />
+                            <Button Grid.Column="2" Content="Ring" Click="PingPhoneBtn_Click" ToolTipService.ToolTip="Ring paired phones" />
+                        </Grid>
                     </StackPanel>
                 </Border>
             </Grid>

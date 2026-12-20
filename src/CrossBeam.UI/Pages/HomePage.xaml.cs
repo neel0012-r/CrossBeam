@@ -62,7 +62,6 @@ public sealed partial class HomePage : Page
         if (!online)
         {
             NetworkSummaryText.Text = "Background service is off";
-            EdgeSummaryText.Text = "Turn on to drag files to your screen edge";
             WorkerPowerBtn.Content = "Start";
             PendingPairBar.IsOpen = false;
             return;
@@ -75,26 +74,23 @@ public sealed partial class HomePage : Page
             _lastFirewallPortChecked = activePort;
             _ = RefreshFirewallVisibilityAsync(activePort);
         }
-        NetworkSummaryText.Text = state.ConnectedPhoneCount > 0
-            ? $"Connected on Wi-Fi · {state.ConnectedPhoneCount} phone active"
-            : (!string.IsNullOrEmpty(state.LastRemoteClient)
-                ? $"Ready on {state.LanIp} · Last signal from {state.LastRemoteClient}"
-                : $"Ready on {state.LanIp} · Scan QR with phone");
-
         var sideName = state.Settings.Edge switch
         {
-            EdgeSide.Left => "Left edge",
-            EdgeSide.Top => "Top edge",
-            _ => "Right edge"
+            EdgeSide.Left => "Left",
+            EdgeSide.Top => "Top",
+            _ => "Right"
         };
-        EdgeSummaryText.Text = state.Settings.EnableDragTrigger
-            ? $"Drag trigger active on {sideName}"
-            : "Edge trigger paused";
-        DropHintSub.Text = $"Or drag to the {sideName.ToLowerInvariant()} of your screen";
+        string edgeTag = state.Settings.EnableDragTrigger ? $"{sideName} edge active" : "Edge paused";
+        NetworkSummaryText.Text = state.ConnectedPhoneCount > 0
+            ? $"{state.ConnectedPhoneCount} phone online · {edgeTag}"
+            : $"{state.LanIp} · {edgeTag}";
+        DropHintSub.Text = $"Or drag to the {sideName.ToLowerInvariant()} edge of your screen";
 
         BondedSummaryText.Text = state.Devices.Count == 0
             ? "No phones paired yet (up to 3 supported)"
-            : $"{state.Devices.Count} of 3 paired: " + string.Join(", ", state.Devices.Select(d => d.IsDefault ? $"{d.Name} (Default)" : d.Name));
+            : $"{state.Devices.Count} of 3 paired · {state.OnlineDeviceIds.Count} online";
+
+        PopulateRecipientCombo(state);
 
         var pending = state.PendingPairs.FirstOrDefault();
         if (pending is not null)
@@ -110,7 +106,99 @@ public sealed partial class HomePage : Page
         }
 
         UpdateQrVisual(state);
-        RenderRecentTransfers(state.Items);
+        RenderRecentTransfers(state.Items, state.Devices);
+    }
+
+    private void PopulateRecipientCombo(WorkerStateSnapshot state)
+    {
+        string? prevTag = (RecipientCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        RecipientCombo.Items.Clear();
+
+        if (state.Devices.Count == 0)
+        {
+            RecipientCombo.Items.Add(new ComboBoxItem { Content = "No phone paired", Tag = "default" });
+            RecipientCombo.SelectedIndex = 0;
+            RecipientCombo.IsEnabled = false;
+            return;
+        }
+
+        RecipientCombo.IsEnabled = true;
+        var defDev = state.Devices.FirstOrDefault(d => d.IsDefault) ?? state.Devices[0];
+        bool defOnline = state.OnlineDeviceIds.Contains(defDev.Id, StringComparer.Ordinal);
+        string defTag = state.Settings.DeliveryMode == DeliveryMode.AllDevices ? "all" : "default";
+
+        if (state.Devices.Count > 1)
+        {
+            RecipientCombo.Items.Add(new ComboBoxItem
+            {
+                Content = $"All phones ({state.Devices.Count})",
+                Tag = "all"
+            });
+        }
+
+        foreach (var dev in state.Devices)
+        {
+            bool online = state.OnlineDeviceIds.Contains(dev.Id, StringComparer.Ordinal);
+            string suffix = dev.IsDefault ? " · Default" : "";
+            string dot = online ? "● " : "";
+            RecipientCombo.Items.Add(new ComboBoxItem
+            {
+                Content = $"{dot}{dev.Name}{suffix}",
+                Tag = dev.Id
+            });
+        }
+
+        string wanted = !string.IsNullOrEmpty(prevTag) ? prevTag : (defTag == "all" && state.Devices.Count > 1 ? "all" : defDev.Id);
+        // If user has 2+ devices and default isn't online while another phone IS online, hint cleanly in summary
+        if (state.Devices.Count > 1 && !defOnline && state.OnlineDeviceIds.Count > 0 && state.Settings.DeliveryMode == DeliveryMode.DefaultDevice)
+        {
+            var liveName = state.Devices.FirstOrDefault(d => state.OnlineDeviceIds.Contains(d.Id, StringComparer.Ordinal))?.Name;
+            if (!string.IsNullOrEmpty(liveName))
+                BondedSummaryText.Text = $"{liveName} is online · Pick recipient below";
+        }
+
+        int sel = 0;
+        for (int i = 0; i < RecipientCombo.Items.Count; i++)
+        {
+            if (RecipientCombo.Items[i] is ComboBoxItem ci && string.Equals(ci.Tag as string, wanted, StringComparison.Ordinal))
+            {
+                sel = i;
+                break;
+            }
+        }
+        RecipientCombo.SelectedIndex = sel;
+    }
+
+    private List<string>? ResolveSelectedTargetIds()
+    {
+        var tag = (RecipientCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        var devices = WorkerClient.Instance.LatestState.Devices;
+        if (devices.Count == 0 || string.IsNullOrEmpty(tag) || tag == "default")
+            return null;
+        if (tag == "all")
+            return devices.Select(d => d.Id).ToList();
+        return [tag];
+    }
+
+    private static string FormatTargetLabel(PocketItem item, IReadOnlyList<BondedDevice> devices)
+    {
+        if (item.Direction == TransferDirection.PhoneToPc)
+        {
+            var src = !string.IsNullOrEmpty(item.SourceDeviceId)
+                ? devices.FirstOrDefault(d => d.Id == item.SourceDeviceId)?.Name
+                : null;
+            return src is not null ? $"From {src}" : "From Phone";
+        }
+
+        if (item.TargetDeviceIds.Count == 0)
+            return "To All Phones";
+        if (devices.Count > 1 && item.TargetDeviceIds.Count >= devices.Count)
+            return $"To All ({item.TargetDeviceIds.Count})";
+
+        var names = item.TargetDeviceIds
+            .Select(id => devices.FirstOrDefault(d => d.Id == id)?.Name ?? "Removed phone")
+            .ToList();
+        return "To " + string.Join(", ", names);
     }
 
     private void UpdateQrVisual(WorkerStateSnapshot state)
@@ -133,16 +221,16 @@ public sealed partial class HomePage : Page
         }
     }
 
-    private void RenderRecentTransfers(List<PocketItem> items)
+    private void RenderRecentTransfers(List<PocketItem> items, IReadOnlyList<BondedDevice> devices)
     {
         RecentTransfersPanel.Children.Clear();
-        var recent = items.Take(5).ToList();
+        var recent = items.Take(4).ToList();
         NoTransfersText.Visibility = recent.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         foreach (var item in recent)
         {
-            var arrow = item.Direction == TransferDirection.PcToPhone ? "Sent to Phone" : "From Phone";
-            var meta = $"{arrow} · {WorkerClient.FormatBytes(item.SizeBytes)} · {item.CreatedUtc.ToLocalTime():HH:mm}";
+            var targetLabel = FormatTargetLabel(item, devices);
+            var meta = $"{targetLabel} · {WorkerClient.FormatBytes(item.SizeBytes)} · {item.CreatedUtc.ToLocalTime():HH:mm}";
 
             var row = new Grid
             {
@@ -165,7 +253,7 @@ public sealed partial class HomePage : Page
             {
                 Content = item.TextContent is not null ? "Copy" : (item.Direction == TransferDirection.PhoneToPc ? "Open" : "Send Again")
             };
-            actionBtn.Click += async (_, _) => await HandleItemActionAsync(item);
+            actionBtn.Click += async (_, _) => await HandleItemActionAsync(item, ResolveSelectedTargetIds());
             actions.Children.Add(actionBtn);
 
             var removeBtn = new Button { Content = "Remove" };
@@ -181,7 +269,7 @@ public sealed partial class HomePage : Page
         }
     }
 
-    private static async Task HandleItemActionAsync(PocketItem item)
+    private static async Task HandleItemActionAsync(PocketItem item, List<string>? targetIds)
     {
         if (item.TextContent is not null)
         {
@@ -195,7 +283,7 @@ public sealed partial class HomePage : Page
         }
         else if (!string.IsNullOrEmpty(item.SourcePath) && (File.Exists(item.SourcePath) || Directory.Exists(item.SourcePath)))
         {
-            await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = [item.SourcePath] });
+            await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = [item.SourcePath], TargetDeviceIds = targetIds });
         }
     }
 
@@ -335,7 +423,8 @@ public sealed partial class HomePage : Page
         {
             await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload
             {
-                Paths = files.Select(f => f.Path).ToList()
+                Paths = files.Select(f => f.Path).ToList(),
+                TargetDeviceIds = ResolveSelectedTargetIds()
             });
         }
     }
@@ -359,13 +448,13 @@ public sealed partial class HomePage : Page
             var items = await e.DataView.GetStorageItemsAsync();
             var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
             if (paths.Count > 0)
-                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = paths });
+                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = paths, TargetDeviceIds = ResolveSelectedTargetIds() });
         }
         else if (e.DataView.Contains(StandardDataFormats.Text))
         {
             var text = await e.DataView.GetTextAsync();
             if (!string.IsNullOrWhiteSpace(text))
-                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamText, new BeamTextPayload { Text = text });
+                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamText, new BeamTextPayload { Text = text, TargetDeviceIds = ResolveSelectedTargetIds() });
         }
     }
 }

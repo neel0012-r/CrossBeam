@@ -24,8 +24,8 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("CrossBeam Setup")]
 [assembly: AssemblyProduct("CrossBeam")]
-[assembly: AssemblyVersion("1.1.1.0")]
-[assembly: AssemblyFileVersion("1.1.1.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace CrossBeam.Installer
 {
@@ -492,7 +492,7 @@ namespace CrossBeam.Installer
                 bannerFooter.Children.Add(brandWord);
 
                 _versionPill = new TextBlock();
-                _versionPill.Text = "Version 1.1.1";
+                _versionPill.Text = "Version 1.2.0";
                 _versionPill.FontFamily = new FontFamily("Segoe UI");
                 _versionPill.FontSize = 11.5;
                 _versionPill.Foreground = Hex("#FF93C5FD");
@@ -831,7 +831,7 @@ namespace CrossBeam.Installer
                 {
                     string zipPath = _localZip;
                     string expectedSha = null;
-                    string versionLabel = "1.1.1";
+                    string versionLabel = "1.2.0";
                     bool isDeltaPatch = false;
 
                     if (string.IsNullOrEmpty(zipPath))
@@ -1000,7 +1000,7 @@ namespace CrossBeam.Installer
                 catch { }
 
                 ReleaseAssetInfo fallback = new ReleaseAssetInfo();
-                fallback.VersionTag = "1.1.1";
+                fallback.VersionTag = "1.2.0";
                 fallback.FullZipUrl = "https://github.com/" + repo + "/releases/latest/download/" + FullZipName;
                 fallback.FullShaUrl = "https://github.com/" + repo + "/releases/latest/download/" + FullZipName + ".sha256";
                 fallback.PatchZipUrl = "https://github.com/" + repo + "/releases/latest/download/" + PatchZipName;

@@ -106,8 +106,25 @@ internal static class Program
             });
         };
 
+        tray.StatusTextProvider = () =>
+        {
+            int online = server.ActiveClientCount;
+            int total = bondManager.GetDevices().Count;
+            return online > 0
+                ? $"CrossBeam · {online} phone{(online == 1 ? "" : "s")} online"
+                : (total > 0 ? $"CrossBeam · {total} paired (waiting)" : "CrossBeam · Ready to pair");
+        };
         tray.OpenUiRequested += LaunchUiProcess;
         tray.BeamClipboardRequested += () => _ = BeamClipboardAsync();
+        tray.OpenDownloadsRequested += () =>
+        {
+            try
+            {
+                Directory.CreateDirectory(settings.DownloadDirectory);
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{settings.DownloadDirectory}\"") { UseShellExecute = true });
+            }
+            catch { }
+        };
         tray.EdgePauseToggled += paused =>
         {
             settings.EnableDragTrigger = !paused;
@@ -378,6 +395,7 @@ internal static class Program
                 LastRemoteClient = server.LastRemoteClient,
                 Settings = settings,
                 Monitors = Win32Interop.GetMonitorDetails().ToList(),
+                OnlineDeviceIds = server.GetActiveDeviceIds().ToList(),
                 Devices = bondManager.GetDevices().ToList(),
                 PendingPairs = bondManager.GetPendingRequests().ToList(),
                 Items = pocketStore.GetAllItems().ToList()

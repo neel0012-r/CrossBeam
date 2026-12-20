@@ -1,11 +1,11 @@
 {
-    "version":  "1.1.1",
-    "tag":  "v1.1.1",
-    "title":  "CrossBeam v1.1.1",
-    "publishedAt":  "2026-12-14T11:08:00Z",
+    "version":  "1.2.0",
+    "tag":  "v1.2.0",
+    "title":  "CrossBeam v1.2.0",
+    "publishedAt":  "2026-12-20T05:10:40Z",
     "setupBytes":  65024,
-    "patchBytes":  1040186,
-    "zipBytes":  89664042,
-    "zipSha256":  "0b901dd31f727e95712d2bdcb4ecdfa94a094d7b15286776de5580f3344f133f",
-    "patchSha256":  "cd6d4656c61a4a0718dbf0e1c51c8cbc64304bd3af75aee00e3761eb7bb7f146"
+    "patchBytes":  1054508,
+    "zipBytes":  89682707,
+    "zipSha256":  "201ea9673d06072d3f215d386b224b78338e975e9b6060311e878cb9236456fd",
+    "patchSha256":  "0572b54997c6768ef0406e3573a041cf02b7826bcf46beab56fac1176de3aa11"
 }

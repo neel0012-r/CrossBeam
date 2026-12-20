@@ -16,7 +16,7 @@ public sealed class WebAssetsTests
         var asm = typeof(LanTransferServer).Assembly;
         var names = asm.GetManifestResourceNames();
 
-        foreach (var file in new[] { "index.html", "app.css", "app.js", "manifest.json" })
+        foreach (var file in new[] { "index.html", "app.css", "app.js", "sw.js", "manifest.json" })
         {
             var res = names.FirstOrDefault(n => n.EndsWith("." + file, StringComparison.OrdinalIgnoreCase));
             Assert.NotNull(res);
@@ -71,6 +71,38 @@ public sealed class WebAssetsTests
 
             var manifestResp = await http.GetAsync("/manifest.json");
             Assert.Equal(HttpStatusCode.OK, manifestResp.StatusCode);
+
+            var swResp = await http.GetAsync("/sw.js");
+            Assert.Equal(HttpStatusCode.OK, swResp.StatusCode);
+
+            // Verify HEAD download headers work (required by Android/iOS download managers for large MP4 files)
+            var approve = await bonds.ApprovePendingRequestAsync(
+                bonds.SubmitPairingRequest(bonds.CreatePairingSession().Code, "Phone1")!.RequestId);
+            var approve2 = await bonds.ApprovePendingRequestAsync(
+                bonds.SubmitPairingRequest(bonds.CreatePairingSession().Code, "Phone2")!.RequestId);
+            var sampleFile = Path.Combine(root, "sample_video.mp4");
+            await File.WriteAllBytesAsync(sampleFile, new byte[8192]);
+            var added = await pocket.AddOutboundFilesAsync([sampleFile], [approve.Device!.Id]);
+            var headReq = new HttpRequestMessage(HttpMethod.Head, $"/api/pocket/{added[0].Id}/download?token={approve.RawSecret}");
+            var headResp = await http.SendAsync(headReq);
+            Assert.Equal(HttpStatusCode.OK, headResp.StatusCode);
+            Assert.Equal(8192, headResp.Content.Headers.ContentLength);
+            Assert.Equal("video/mp4", headResp.Content.Headers.ContentType?.MediaType);
+            // HEAD must NOT mark the item as delivered
+            Assert.Empty(pocket.GetById(added[0].Id)!.DeliveredDeviceIds);
+
+            // Verify Phone1 ShareToAllDevices text relays cleanly to Phone2
+            var sharedItem = new PocketItem
+            {
+                Kind = PocketItemKind.Text,
+                Direction = TransferDirection.PhoneToPc,
+                DisplayName = "Shared to all",
+                TextContent = "hello all phones",
+                SourceDeviceId = approve.Device.Id,
+                ShareToAllDevices = true
+            };
+            await pocket.RecordInboundItemAsync(sharedItem);
+            Assert.Contains(pocket.GetItemsVisibleToDevice(approve2.Device!.Id), i => i.TextContent == "hello all phones");
         }
         finally
         {

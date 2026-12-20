@@ -117,6 +117,13 @@
     .dir-badge{display:inline-block;font-size:10px;font-weight:600;padding:2px 8px;border-radius:999px;margin-right:6px;border:1px solid var(--line);background:var(--s3)}
     .dir-in{color:var(--beam2)}
     .dir-out{color:var(--ok)}
+    .dir-queued{color:var(--warn);border-color:rgba(245,185,76,.38);background:rgba(245,185,76,.14)}
+    .share-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;padding:9px 12px;border-radius:13px;background:var(--s2);border:1px solid var(--line);font-size:.83rem}
+    .share-toggle{display:inline-flex;gap:3px;padding:3px;border-radius:10px;background:var(--bg)}
+    .share-opt{border:0;background:transparent;color:var(--mute);font:600 .78rem/1 inherit;padding:6px 10px;border-radius:7px;cursor:pointer}
+    .share-opt.active{background:var(--beam);color:#fff}
+    .pocket-item-queued{border-color:rgba(245,185,76,.35)}
+    .offline-banner{padding:11px 14px;border-radius:14px;font-size:.84rem;color:#fde68a;background:rgba(245,185,76,.12);border:1px solid rgba(245,185,76,.34)}
     .pocket-text{font-size:13.5px;background:var(--bg);padding:9px 11px;border-radius:10px;word-break:break-word;white-space:pre-wrap}
     .pocket-preview{max-width:100%;max-height:190px;border-radius:10px;object-fit:cover}
     .pocket-actions{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
@@ -185,6 +192,8 @@
         <button id="dismissTipBtn" class="icon-btn" type="button" aria-label="Dismiss">✕</button>
       </div>
 
+      <div id="offlineBanner" class="offline-banner hidden">PC is offline. Anything you send now will queue on this phone and send automatically when your PC turns on.</div>
+
       <!-- Device Bar -->
       <section class="card device-bar">
         <span class="device-glyph" aria-hidden="true">
@@ -244,6 +253,14 @@
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="14" height="12" rx="2.5"/><path d="m16 10.5 6-3.5v10l-6-3.5"/></svg>
             <span>Video</span>
           </label>
+        </div>
+
+        <div id="shareAllRow" class="share-row hidden">
+          <span class="muted">Send target</span>
+          <div class="share-toggle" role="group" aria-label="Send target">
+            <button id="sharePcOnlyBtn" class="share-opt active" type="button">PC only</button>
+            <button id="shareAllBtn" class="share-opt" type="button">PC + All Phones</button>
+          </div>
         </div>
 
         <div id="uploadProgressWrap" class="progress-wrap hidden">

@@ -33,6 +33,35 @@ internal static class Win32Interop
     public const uint WM_COMMAND = 0x0111;
     public const uint SWP_NOCOPYBITS = 0x0100;
     public const uint WM_TIMER = 0x0113;
+    public const uint WM_NCHITTEST = 0x0084;
+    public const uint SMTO_ABORTIFHUNG = 0x0002;
+    public const int HTMENU = 5;
+    public const int HTHSCROLL = 6;
+    public const int HTVSCROLL = 7;
+    public const int HTMINBUTTON = 8;
+    public const int HTMAXBUTTON = 9;
+    public const int HTLEFT = 10;
+    public const int HTRIGHT = 11;
+    public const int HTTOP = 12;
+    public const int HTTOPLEFT = 13;
+    public const int HTTOPRIGHT = 14;
+    public const int HTBOTTOM = 15;
+    public const int HTBOTTOMLEFT = 16;
+    public const int HTBOTTOMRIGHT = 17;
+    public const int HTCLOSE = 20;
+    public const int HTCAPTION = 2;
+    public const int HTSYSMENU = 3;
+    public const int IDC_IBEAM = 32513;
+    public const int IDC_SIZENWSE = 32642;
+    public const int IDC_SIZENESW = 32643;
+    public const int IDC_SIZEWE = 32644;
+    public const int IDC_SIZENS = 32645;
+    public const int IDC_SIZEALL = 32646;
+    public const uint MF_GRAYED = 0x0001;
+    public const uint MF_CHECKED = 0x0008;
+    public const uint MF_BYCOMMAND = 0x0000;
+    public const int StringTrimmingEllipsisCharacter = 3;
+    public const int StringFormatFlagsNoWrap = 0x1000;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_DPICHANGED = 0x02E0;
     public const uint WM_SETTINGCHANGE = 0x001A;
@@ -162,6 +191,9 @@ internal static class Win32Interop
         public string lpszClassName;
         public nint hIconSm;
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PointF { public float X, Y; }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct POINT { public int x, y; }
@@ -596,6 +628,18 @@ internal static class Win32Interop
     [return: MarshalAs(UnmanagedType.Bool)]
     public static extern bool DrawIconEx(nint hdc, int xLeft, int yTop, nint hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, nint hbrFlickerFreeDraw, uint diFlags);
 
+    public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetWindowDisplayAffinity(nint hWnd, uint dwAffinity);
+
+    [DllImport("winmm.dll")]
+    public static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    public static extern uint timeEndPeriod(uint uPeriod);
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(nint hwnd, int attr, ref int attrValue, int attrSize);
 
@@ -705,7 +749,29 @@ internal static class Win32Interop
     public static extern int GdipDeleteFont(nint font);
 
     [DllImport("gdiplus.dll")]
+    public static extern int GdipCreateLineBrush(ref PointF point1, ref PointF point2, uint color1, uint color2, int wrapMode, out nint lineGradient);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipDrawLine(nint graphics, nint pen, float x1, float y1, float x2, float y2);
+
+    [DllImport("gdiplus.dll", CharSet = CharSet.Unicode)]
+    public static extern int GdipLoadImageFromFile(string filename, out nint image);
+
+    [DllImport("gdiplus.dll")]
+    public static extern int GdipSetStringFormatTrimming(nint format, int trimming);
+
+    [DllImport("gdiplus.dll")]
     public static extern int GdipCreateStringFormat(int formatAttributes, int language, out nint format);
+
+    [DllImport("user32.dll")]
+    public static extern nint WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern nint SendMessageTimeoutW(nint hWnd, uint Msg, nint wParam, nint lParam, uint fuFlags, uint uTimeout, out nint lpdwResult);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetMenuDefaultItem(nint hMenu, uint uItem, uint fByPos);
 
     [DllImport("gdiplus.dll")]
     public static extern int GdipDeleteStringFormat(nint format);
@@ -797,6 +863,52 @@ internal static class Win32Interop
                 return true;
         }
         return false;
+    }
+
+    private static readonly nint[] NonDragCursors =
+    [
+        LoadCursorW(nint.Zero, new nint(IDC_IBEAM)),
+        LoadCursorW(nint.Zero, new nint(IDC_SIZEWE)),
+        LoadCursorW(nint.Zero, new nint(IDC_SIZENS)),
+        LoadCursorW(nint.Zero, new nint(IDC_SIZENWSE)),
+        LoadCursorW(nint.Zero, new nint(IDC_SIZENESW)),
+        LoadCursorW(nint.Zero, new nint(IDC_SIZEALL))
+    ];
+
+    /// <summary>Returns true when the cursor is an I-beam text selector or resize/pan arrow — never a file/link drag.</summary>
+    public static bool IsNonDragSystemCursor()
+    {
+        var ci = new CURSORINFO { cbSize = Marshal.SizeOf<CURSORINFO>() };
+        if (!GetCursorInfo(ref ci) || ci.hCursor == nint.Zero)
+            return false;
+        for (int i = 0; i < NonDragCursors.Length; i++)
+        {
+            if (ci.hCursor == NonDragCursors[i])
+                return true;
+        }
+        return false;
+    }
+
+    /// <summary>Queries WM_NCHITTEST safely (15ms timeout) to ignore titlebars, tabs, scrollbars, and resize borders.</summary>
+    public static bool IsNonClientDragHit(POINT pt)
+    {
+        try
+        {
+            nint hWnd = WindowFromPoint(pt);
+            if (hWnd == nint.Zero) return false;
+            nint lParam = new((pt.x & 0xFFFF) | ((pt.y & 0xFFFF) << 16));
+            if (SendMessageTimeoutW(hWnd, WM_NCHITTEST, nint.Zero, lParam, SMTO_ABORTIFHUNG, 15, out nint hit) == nint.Zero)
+                return false;
+            int code = unchecked((int)hit.ToInt64());
+            return code is HTCAPTION or HTSYSMENU or HTMENU or HTHSCROLL or HTVSCROLL
+                or HTMINBUTTON or HTMAXBUTTON or HTCLOSE
+                or HTLEFT or HTRIGHT or HTTOP or HTTOPLEFT or HTTOPRIGHT
+                or HTBOTTOM or HTBOTTOMLEFT or HTBOTTOMRIGHT;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static bool IsTaskbarAutoHideEnabled()

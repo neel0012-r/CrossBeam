@@ -11,8 +11,10 @@ internal sealed class TrayAndToastHost : IDisposable
     private const uint WM_MARSHAL_INVOKE = Win32Interop.WM_APP + 2;
     private const int HotkeyBeamId = 1;
 
+    private const nuint MenuStatusHeader = 1000;
     private const nuint MenuOpenUi = 1001;
     private const nuint MenuBeamClipboard = 1002;
+    private const nuint MenuOpenDownloads = 1005;
     private const nuint MenuToggleEdge = 1003;
     private const nuint MenuExit = 1004;
 
@@ -24,9 +26,11 @@ internal sealed class TrayAndToastHost : IDisposable
     private readonly object _queueLock = new();
 
     private bool _edgePaused;
+    public Func<string>? StatusTextProvider { get; set; }
 
     public event Action? OpenUiRequested;
     public event Action? BeamClipboardRequested;
+    public event Action? OpenDownloadsRequested;
     public event Action<bool>? EdgePauseToggled;
     public event Action? DisplayGeometryChanged;
     public event Action? ExitRequested;
@@ -126,6 +130,7 @@ internal sealed class TrayAndToastHost : IDisposable
                 nuint cmd = (nuint)(wParam.ToInt64() & 0xFFFF);
                 if (cmd == MenuOpenUi) OpenUiRequested?.Invoke();
                 else if (cmd == MenuBeamClipboard) BeamClipboardRequested?.Invoke();
+                else if (cmd == MenuOpenDownloads) OpenDownloadsRequested?.Invoke();
                 else if (cmd == MenuToggleEdge)
                 {
                     _edgePaused = !_edgePaused;
@@ -170,9 +175,14 @@ internal sealed class TrayAndToastHost : IDisposable
     private void ShowContextMenu()
     {
         nint menu = Win32Interop.CreatePopupMenu();
+        string header = StatusTextProvider?.Invoke() ?? "CrossBeam · Ready on Wi-Fi";
+        Win32Interop.AppendMenuW(menu, Win32Interop.MF_STRING | Win32Interop.MF_GRAYED, MenuStatusHeader, header);
+        Win32Interop.AppendMenuW(menu, Win32Interop.MF_SEPARATOR, 0, null);
         Win32Interop.AppendMenuW(menu, Win32Interop.MF_STRING, MenuOpenUi, "Open CrossBeam");
+        Win32Interop.SetMenuDefaultItem(menu, (uint)MenuOpenUi, 0);
         Win32Interop.AppendMenuW(menu, Win32Interop.MF_STRING, MenuBeamClipboard, "Beam Clipboard (Ctrl+Alt+B)");
-        Win32Interop.AppendMenuW(menu, Win32Interop.MF_STRING, MenuToggleEdge, _edgePaused ? "Resume Edge Trigger" : "Pause Edge Trigger");
+        Win32Interop.AppendMenuW(menu, Win32Interop.MF_STRING, MenuOpenDownloads, "Open Downloads Folder");
+        Win32Interop.AppendMenuW(menu, Win32Interop.MF_STRING | (_edgePaused ? Win32Interop.MF_CHECKED : 0u), MenuToggleEdge, "Pause Edge Trigger");
         Win32Interop.AppendMenuW(menu, Win32Interop.MF_SEPARATOR, 0, null);
         Win32Interop.AppendMenuW(menu, Win32Interop.MF_STRING, MenuExit, "Exit CrossBeam");
 

@@ -2,6 +2,12 @@
   const BOND_KEY = "crossbeam_bond_secret";
   const TIP_KEY = "crossbeam_tip_dismissed";
   const CLIENT_ID_KEY = "crossbeam_client_id";
+  const LAST_PC_KEY = "crossbeam_last_pc";
+  const LAST_DEV_KEY = "crossbeam_last_device";
+  const LAST_ITEMS_KEY = "crossbeam_last_items";
+  const SHARE_ALL_KEY = "crossbeam_share_all";
+  const OUTBOX_DB_NAME = "CrossBeamOutboxV1";
+  const OUTBOX_STORE = "queue";
 
   const $ = (id) => document.getElementById(id);
   const bootView = $("bootView");
@@ -19,6 +25,10 @@
   const textInput = $("textInput");
   const cameraBtn = $("cameraBtn");
   const cameraChoice = $("cameraChoice");
+  const offlineBanner = $("offlineBanner");
+  const shareAllRow = $("shareAllRow");
+  const sharePcOnlyBtn = $("sharePcOnlyBtn");
+  const shareAllBtn = $("shareAllBtn");
 
   function storageGet(k) {
     try { return localStorage.getItem(k) || ""; } catch { return ""; }
@@ -49,12 +59,37 @@
   const clientId = getOrCreateClientId();
   let secret = readBondSecret();
   let sse = null;
-  let currentDeviceName = "My Phone";
+  let pcOnline = false;
+  let currentPcName = storageGet(LAST_PC_KEY) || "Your PC";
+  let currentDeviceName = storageGet(LAST_DEV_KEY) || "My Phone";
+  let shareToAll = storageGet(SHARE_ALL_KEY) === "1";
+  let pairedCount = 1;
   let currentFilter = "all";
-  let cachedItems = [];
+  let cachedItems = readCachedItems();
+  let outboxItems = [];
+  let flushingOutbox = false;
+  let reconnectTimer = null;
+  let fallbackPollTimer = null;
   let awaitingManualPaste = false;
   let pasteCueTimer = null;
   const blobUrls = [];
+
+  function readCachedItems() {
+    try {
+      const raw = storageGet(LAST_ITEMS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writeCachedItems(items) {
+    try {
+      storageSet(LAST_ITEMS_KEY, JSON.stringify((items || []).slice(0, 60)));
+    } catch { }
+  }
 
   function readBondSecret() {
     try {
@@ -85,8 +120,103 @@
 
   function clearBondState() {
     storageRemove(BOND_KEY);
+    storageRemove(LAST_ITEMS_KEY);
     secret = "";
+    cachedItems = [];
     if (manifestLink) manifestLink.setAttribute("href", "/manifest.json");
+  }
+
+  // ===== IndexedDB Offline Outbox (works even over plain http:// LAN Wi-Fi) =====
+  function openOutboxDb() {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") {
+        reject(new Error("IndexedDB unavailable"));
+        return;
+      }
+      const req = indexedDB.open(OUTBOX_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(OUTBOX_STORE)) {
+          db.createObjectStore(OUTBOX_STORE, { keyPath: "id" });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error || new Error("IndexedDB open failed"));
+    });
+  }
+
+  async function outboxAdd(entry) {
+    try {
+      const db = await openOutboxDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(OUTBOX_STORE, "readwrite");
+        tx.objectStore(OUTBOX_STORE).put(entry);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+      await refreshOutbox();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function outboxRemove(id) {
+    try {
+      const db = await openOutboxDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(OUTBOX_STORE, "readwrite");
+        tx.objectStore(OUTBOX_STORE).delete(id);
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+      });
+      db.close();
+    } catch { }
+    await refreshOutbox();
+  }
+
+  async function outboxGetAll() {
+    try {
+      const db = await openOutboxDb();
+      const rows = await new Promise((resolve, reject) => {
+        const tx = db.transaction(OUTBOX_STORE, "readonly");
+        const req = tx.objectStore(OUTBOX_STORE).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+      db.close();
+      return rows.sort((a, b) => (a.createdMs || 0) - (b.createdMs || 0));
+    } catch {
+      return [];
+    }
+  }
+
+  async function refreshOutbox() {
+    outboxItems = await outboxGetAll();
+    updateOfflineBanner();
+    renderPocket(cachedItems);
+  }
+
+  function updateOfflineBanner() {
+    if (!offlineBanner) return;
+    if (pcOnline) {
+      offlineBanner.classList.add("hidden");
+      return;
+    }
+    const q = outboxItems.length;
+    offlineBanner.textContent = q > 0
+      ? `PC is offline. ${q} queued item${q === 1 ? "" : "s"} will send automatically when your PC turns on.`
+      : "PC is offline. Anything you send now will queue on this phone and send when your PC turns on.";
+    offlineBanner.classList.remove("hidden");
+  }
+
+  function registerOfflineSw() {
+    try {
+      if ("serviceWorker" in navigator && window.isSecureContext) {
+        navigator.serviceWorker.register("/sw.js").catch(() => { });
+      }
+    } catch { }
   }
 
   function showOnly(viewEl) {
@@ -99,13 +229,27 @@
     t.textContent = msg;
     t.classList.remove("hidden");
     clearTimeout(t._timer);
-    t._timer = setTimeout(() => t.classList.add("hidden"), 2500);
+    t._timer = setTimeout(() => t.classList.add("hidden"), 2600);
   }
 
   function setStatus(ok, label, subText) {
     statusPill.className = ok ? "pill pill-ok" : "pill pill-warn";
     statusText.textContent = label;
     if (subText) pcSubtitle.textContent = subText;
+  }
+
+  function setOnlineState(online, pcNameLabel) {
+    pcOnline = online;
+    if (pcNameLabel) {
+      currentPcName = pcNameLabel;
+      storageSet(LAST_PC_KEY, pcNameLabel);
+    }
+    if (online) {
+      setStatus(true, "Connected", currentPcName);
+    } else {
+      setStatus(false, "PC Offline", `${currentPcName} · waiting`);
+    }
+    updateOfflineBanner();
   }
 
   function formatBytes(bytes) {
@@ -158,11 +302,11 @@
     }
   }
 
-  async function apiFetch(path, options = {}) {
+  async function apiFetch(path, options = {}, timeoutMs = 15000) {
     const headers = new Headers(options.headers || {});
     if (secret) headers.set("Authorization", `Bearer ${secret}`);
     const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
     try {
       return await fetch(path, { ...options, headers, signal: ctrl ? ctrl.signal : undefined });
     } finally {
@@ -170,7 +314,21 @@
     }
   }
 
+  function syncShareAllUi() {
+    if (shareAllRow) shareAllRow.classList.toggle("hidden", pairedCount < 2);
+    if (sharePcOnlyBtn) sharePcOnlyBtn.classList.toggle("active", !shareToAll);
+    if (shareAllBtn) shareAllBtn.classList.toggle("active", shareToAll);
+  }
+
   async function init() {
+    registerOfflineSw();
+
+    if (sharePcOnlyBtn && shareAllBtn) {
+      sharePcOnlyBtn.onclick = () => { shareToAll = false; storageSet(SHARE_ALL_KEY, "0"); syncShareAllUi(); };
+      shareAllBtn.onclick = () => { shareToAll = true; storageSet(SHARE_ALL_KEY, "1"); syncShareAllUi(); showToast("Sending to PC + all paired phones"); };
+    }
+    syncShareAllUi();
+
     document.querySelectorAll(".seg-btn").forEach((btn) => {
       btn.onclick = () => {
         currentFilter = btn.dataset.filter || "all";
@@ -179,14 +337,22 @@
       };
     });
 
+    window.addEventListener("online", () => { if (secret) attemptReconnect(); });
+    window.addEventListener("focus", () => { if (secret) attemptReconnect(); });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && secret) attemptReconnect();
+    });
+
     const params = new URLSearchParams(location.search);
     const pairCode = params.get("pair");
 
     if (secret) {
       syncManifestAndUrl(secret);
-      const ok = await bootPortal();
-      if (ok) return;
-      if (!pairCode) return;
+      myDeviceNameLabel.textContent = currentDeviceName;
+      outboxItems = await outboxGetAll();
+      await bootPortal();
+      startFallbackPolling();
+      return;
     }
 
     if (pairCode) {
@@ -195,6 +361,35 @@
       showOnly(unpairedView);
       setStatus(false, "Unpaired", "Scan QR on PC");
     }
+  }
+
+  function startFallbackPolling() {
+    clearInterval(fallbackPollTimer);
+    fallbackPollTimer = setInterval(() => {
+      if (document.hidden || !secret) return;
+      if (!pcOnline) {
+        attemptReconnect();
+      } else {
+        loadPocket(true);
+      }
+    }, 10000);
+  }
+
+  function scheduleReconnect() {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = setTimeout(() => {
+      if (secret && !pcOnline) attemptReconnect();
+    }, 3000);
+  }
+
+  async function attemptReconnect() {
+    if (!secret) return;
+    if (pcOnline) {
+      await loadPocket(true);
+      await flushOutbox();
+      return;
+    }
+    await bootPortal();
   }
 
   function showPairing(pairCode) {
@@ -247,7 +442,6 @@
           secret = data.secret;
           storageSet(BOND_KEY, secret);
           syncManifestAndUrl(secret);
-          // Navigate directly onto /#bond= so iOS Safari Add to Home Screen snapshots the bonded manifest & URL
           try {
             location.replace(`/#bond=${encodeURIComponent(secret)}`);
             return;
@@ -269,7 +463,7 @@
 
   async function bootPortal() {
     try {
-      const res = await apiFetch("/api/info");
+      const res = await apiFetch("/api/info", {}, 5000);
       if (res.status === 401) {
         clearBondState();
         setStatus(false, "Unpaired", "Removed on PC");
@@ -280,9 +474,12 @@
       const info = await res.json();
       syncManifestAndUrl(secret);
       showOnly(portalView);
-      currentDeviceName = info.deviceName || "My Phone";
+      currentDeviceName = info.deviceName || currentDeviceName;
+      if (typeof info.pairedCount === "number") pairedCount = info.pairedCount;
+      syncShareAllUi();
+      storageSet(LAST_DEV_KEY, currentDeviceName);
       myDeviceNameLabel.textContent = currentDeviceName;
-      setStatus(true, "Connected", info.pcName);
+      setOnlineState(true, info.pcName);
 
       try {
         const isStandalone = window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
@@ -296,12 +493,15 @@
       };
 
       connectSse();
-      await loadPocket();
+      await loadPocket(false);
+      await flushOutbox();
       return true;
     } catch {
       showOnly(portalView);
-      setStatus(false, "Reconnecting", "Waiting for PC...");
-      setTimeout(bootPortal, 3000);
+      myDeviceNameLabel.textContent = currentDeviceName;
+      setOnlineState(false, currentPcName);
+      renderPocket(cachedItems);
+      scheduleReconnect();
       return true;
     }
   }
@@ -310,8 +510,11 @@
     try {
       if (sse) sse.close();
       sse = new EventSource(`/api/events?token=${encodeURIComponent(secret)}`);
-      sse.addEventListener("connected", () => setStatus(true, "Connected"));
-      sse.addEventListener("pocket_updated", () => loadPocket());
+      sse.addEventListener("connected", () => {
+        setOnlineState(true, currentPcName);
+        flushOutbox();
+      });
+      sse.addEventListener("pocket_updated", () => loadPocket(false));
       sse.addEventListener("ping", () => {
         playChime();
         showToast("Ping from PC");
@@ -321,21 +524,36 @@
         try { location.hash = ""; } catch { }
         location.reload();
       });
-      sse.onerror = () => setStatus(false, "Reconnecting");
+      sse.onerror = () => {
+        setOnlineState(false, currentPcName);
+        scheduleReconnect();
+      };
     } catch { }
   }
 
-  async function loadPocket() {
+  async function loadPocket(silent) {
     try {
-      const res = await apiFetch("/api/pocket");
+      const res = await apiFetch("/api/pocket", {}, 15000);
+      if (res.status === 401) {
+        clearBondState();
+        showOnly(unpairedView);
+        return;
+      }
       if (!res.ok) return;
       const data = await res.json();
       currentDeviceName = data.deviceName || currentDeviceName;
+      if (typeof data.pairedCount === "number") pairedCount = data.pairedCount;
+      syncShareAllUi();
+      storageSet(LAST_DEV_KEY, currentDeviceName);
       myDeviceNameLabel.textContent = currentDeviceName;
-      setStatus(true, "Connected", data.pcName);
+      setOnlineState(true, data.pcName);
       cachedItems = data.items || [];
+      writeCachedItems(cachedItems);
       renderPocket(cachedItems);
-    } catch { }
+    } catch {
+      if (!silent) setOnlineState(false, currentPcName);
+      scheduleReconnect();
+    }
   }
 
   function renderPocket(items) {
@@ -344,8 +562,62 @@
     }
     pocketList.innerHTML = "";
 
-    const filtered = items.filter((i) => currentFilter === "all" || i.direction === currentFilter);
-    if (!filtered.length) {
+    // Show queued offline outbox items first on All / Sent tabs
+    const showQueued = currentFilter === "all" || currentFilter === "PhoneToPc";
+    const visibleQueued = showQueued ? outboxItems : [];
+
+    for (const qItem of visibleQueued) {
+      const el = document.createElement("div");
+      el.className = "pocket-item pocket-item-queued";
+
+      const row = document.createElement("div");
+      row.className = "pocket-row";
+      const leftInfo = document.createElement("div");
+      const badge = document.createElement("span");
+      badge.className = "dir-badge dir-queued";
+      badge.textContent = "Queued";
+      const nameEl = document.createElement("span");
+      nameEl.className = "pocket-name";
+      nameEl.textContent = qItem.kind === "text"
+        ? (qItem.text.length > 60 ? qItem.text.slice(0, 60) + "..." : qItem.text)
+        : (qItem.fileName || "Queued file");
+      leftInfo.append(badge, nameEl);
+
+      const metaEl = document.createElement("div");
+      metaEl.className = "pocket-meta";
+      metaEl.textContent = qItem.kind === "text" ? "Waiting for PC" : `${formatBytes(qItem.sizeBytes)} · Waiting`;
+      row.append(leftInfo, metaEl);
+      el.appendChild(row);
+
+      if (qItem.kind === "text" && qItem.text) {
+        const textEl = document.createElement("div");
+        textEl.className = "pocket-text";
+        textEl.textContent = qItem.text;
+        el.appendChild(textEl);
+      }
+
+      const actions = document.createElement("div");
+      actions.className = "pocket-actions";
+      const leftBtns = document.createElement("div");
+      leftBtns.className = "pocket-actions-left";
+
+      const retryBtn = document.createElement("button");
+      retryBtn.className = "btn btn-ghost btn-sm";
+      retryBtn.textContent = "Retry Now";
+      retryBtn.onclick = () => attemptReconnect();
+      leftBtns.appendChild(retryBtn);
+
+      const delBtn = document.createElement("button");
+      delBtn.className = "btn btn-danger-ghost btn-sm";
+      delBtn.textContent = "Remove";
+      delBtn.onclick = () => outboxRemove(qItem.id);
+      actions.append(leftBtns, delBtn);
+      el.appendChild(actions);
+      pocketList.appendChild(el);
+    }
+
+    const filtered = (items || []).filter((i) => currentFilter === "all" || i.direction === currentFilter);
+    if (!filtered.length && !visibleQueued.length) {
       const msg = currentFilter === "PhoneToPc"
         ? "Files, photos, or text you send to PC will appear here."
         : "No transfers yet. Drag a file to your PC edge or upload one above.";
@@ -354,7 +626,8 @@
     }
 
     for (const item of filtered) {
-      const isFromPc = item.direction !== "PhoneToPc";
+      const isSharedIn = !!item.sharedFromOther;
+      const isFromPc = item.direction !== "PhoneToPc" || isSharedIn;
       const el = document.createElement("div");
       el.className = "pocket-item";
 
@@ -364,7 +637,7 @@
       const leftInfo = document.createElement("div");
       const dirSpan = document.createElement("span");
       dirSpan.className = `dir-badge ${isFromPc ? "dir-in" : "dir-out"}`;
-      dirSpan.textContent = isFromPc ? "From PC" : "Sent";
+      dirSpan.textContent = isSharedIn ? "Shared" : (isFromPc ? "From PC" : "Sent");
 
       const nameEl = document.createElement("span");
       nameEl.className = "pocket-name";
@@ -386,11 +659,11 @@
         el.appendChild(textEl);
       }
 
-      if (isFromPc && item.kind === "Image" && item.status !== "SourceMissing") {
+      if (pcOnline && isFromPc && item.kind === "Image" && item.status !== "SourceMissing") {
         const img = document.createElement("img");
         img.className = "pocket-preview";
         img.alt = item.displayName;
-        apiFetch(`/api/pocket/${encodeURIComponent(item.id)}/download?preview=1`)
+        apiFetch(`/api/pocket/${encodeURIComponent(item.id)}/download?preview=1`, {}, 15000)
           .then((r) => r.ok ? r.blob() : null)
           .then((blob) => {
             if (blob) {
@@ -438,7 +711,8 @@
       } else if (isFromPc && item.status !== "SourceMissing") {
         const dlBtn = document.createElement("button");
         dlBtn.className = "btn btn-primary btn-sm";
-        dlBtn.textContent = "Save";
+        dlBtn.textContent = pcOnline ? "Save" : "PC Offline";
+        dlBtn.disabled = !pcOnline;
         dlBtn.onclick = () => triggerDownload(item);
         leftBtns.appendChild(dlBtn);
       }
@@ -451,11 +725,12 @@
           const res = await apiFetch(`/api/pocket/${encodeURIComponent(item.id)}/delete`, { method: "POST" });
           if (res.ok) {
             cachedItems = cachedItems.filter((x) => x.id !== item.id);
+            writeCachedItems(cachedItems);
             renderPocket(cachedItems);
             showToast("Removed");
           }
         } catch {
-          showToast("Could not remove");
+          showToast("PC offline");
         }
       };
 
@@ -470,10 +745,13 @@
     const a = document.createElement("a");
     a.href = url;
     a.download = item.displayName;
+    a.rel = "noopener";
+    a.style.display = "none";
     document.body.appendChild(a);
     a.click();
-    a.remove();
-    setTimeout(loadPocket, 1200);
+    // Delay cleanup so Android Chrome & iOS Safari reliably hand large 100 MB+ MP4 downloads to the download manager.
+    setTimeout(() => { try { a.remove(); } catch { } }, 2500);
+    setTimeout(() => loadPocket(true), 2000);
   }
 
   $("renamePhoneBtn").onclick = () => {
@@ -494,6 +772,7 @@
       if (res.ok) {
         const data = await res.json();
         currentDeviceName = data.deviceName || next;
+        storageSet(LAST_DEV_KEY, currentDeviceName);
         myDeviceNameLabel.textContent = currentDeviceName;
         renameSheet.classList.add("hidden");
         showToast("Phone renamed");
@@ -505,52 +784,131 @@
     }
   };
 
-  async function uploadFiles(fileList) {
-    const files = fileList ? Array.from(fileList) : [];
-    if (!files.length) return;
+  function uploadSingleFile(file, fileName, showUi, shareAllFlag) {
     const wrap = $("uploadProgressWrap");
     const bar = $("uploadBar");
     const stats = $("uploadStats");
     const nameEl = $("uploadFileName");
-    wrap.classList.remove("hidden");
-
-    for (const file of files) {
-      const fileName = file.name || `capture_${Date.now()}.bin`;
+    if (showUi) {
+      wrap.classList.remove("hidden");
       nameEl.textContent = fileName;
       bar.style.width = "0%";
       stats.textContent = "0%";
+    }
 
-      await new Promise((resolve) => {
-        const xhr = new XMLHttpRequest();
-        const started = performance.now();
-        xhr.open("POST", "/api/upload", true);
-        xhr.setRequestHeader("Authorization", `Bearer ${secret}`);
-        xhr.setRequestHeader("X-CrossBeam-Filename", encodeURIComponent(fileName));
-        xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    return new Promise((resolve) => {
+      const xhr = new XMLHttpRequest();
+      const started = performance.now();
+      xhr.open("POST", "/api/upload", true);
+      xhr.setRequestHeader("Authorization", `Bearer ${secret}`);
+      xhr.setRequestHeader("X-CrossBeam-Filename", encodeURIComponent(fileName));
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      if (shareAllFlag) xhr.setRequestHeader("X-CrossBeam-ShareAll", "1");
 
-        xhr.upload.onprogress = (ev) => {
-          if (!ev.lengthComputable) return;
-          const pct = Math.round((ev.loaded / ev.total) * 100);
-          const secs = Math.max(0.05, (performance.now() - started) / 1000);
-          const mbps = (ev.loaded / (1024 * 1024) / secs).toFixed(1);
-          bar.style.width = `${pct}%`;
-          stats.textContent = `${pct}% · ${mbps} MB/s`;
-        };
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) {
-            showToast(`Sent ${fileName}`);
-            loadPocket();
-          } else {
-            showToast(`Failed ${fileName}`);
-          }
-          resolve();
-        };
-        xhr.onerror = () => { showToast("Upload failed"); resolve(); };
-        xhr.send(file);
-      });
+      xhr.upload.onprogress = (ev) => {
+        if (!showUi || !ev.lengthComputable) return;
+        const pct = Math.round((ev.loaded / ev.total) * 100);
+        const secs = Math.max(0.05, (performance.now() - started) / 1000);
+        const mbps = (ev.loaded / (1024 * 1024) / secs).toFixed(1);
+        bar.style.width = `${pct}%`;
+        stats.textContent = `${pct}% · ${mbps} MB/s`;
+      };
+      xhr.onload = () => resolve(xhr.status >= 200 && xhr.status < 300 ? "ok" : "fail");
+      xhr.onerror = () => resolve("offline");
+      xhr.onabort = () => resolve("offline");
+      xhr.send(file);
+    });
+  }
+
+  async function queueFileOffline(file, fileName) {
+    const ok = await outboxAdd({
+      id: "q_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+      kind: "file",
+      fileName,
+      mimeType: file.type || "application/octet-stream",
+      sizeBytes: file.size || 0,
+      shareToAll,
+      blob: file,
+      createdMs: Date.now()
+    });
+    showToast(ok ? `Queued ${fileName} (sends when PC turns on)` : `PC offline — could not cache ${fileName}`);
+  }
+
+  async function uploadFiles(fileList) {
+    const files = fileList ? Array.from(fileList) : [];
+    if (!files.length) return;
+    const wrap = $("uploadProgressWrap");
+
+    for (const file of files) {
+      const fileName = file.name || `capture_${Date.now()}.bin`;
+      if (!pcOnline) {
+        await queueFileOffline(file, fileName);
+        continue;
+      }
+
+      const result = await uploadSingleFile(file, fileName, true, shareToAll);
+      if (result === "ok") {
+        showToast(`Sent ${fileName}`);
+        await loadPocket(true);
+      } else if (result === "offline") {
+        setOnlineState(false, currentPcName);
+        await queueFileOffline(file, fileName);
+        scheduleReconnect();
+      } else {
+        showToast(`Failed ${fileName}`);
+      }
     }
 
     setTimeout(() => wrap.classList.add("hidden"), 900);
+  }
+
+  async function flushOutbox() {
+    if (flushingOutbox || !pcOnline || !secret) return;
+    const pending = await outboxGetAll();
+    if (!pending.length) return;
+
+    flushingOutbox = true;
+    let sentCount = 0;
+    try {
+      for (const entry of pending) {
+        if (entry.kind === "text") {
+          try {
+            const res = await apiFetch("/api/text", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ text: entry.text, shareToAll: !!entry.shareToAll })
+            }, 10000);
+            if (res.ok) {
+              await outboxRemove(entry.id);
+              sentCount++;
+            } else if (res.status === 401) {
+              break;
+            }
+          } catch {
+            setOnlineState(false, currentPcName);
+            scheduleReconnect();
+            break;
+          }
+        } else if (entry.kind === "file" && entry.blob) {
+          const result = await uploadSingleFile(entry.blob, entry.fileName || "queued.bin", true, !!entry.shareToAll);
+          if (result === "ok") {
+            await outboxRemove(entry.id);
+            sentCount++;
+          } else if (result === "offline") {
+            setOnlineState(false, currentPcName);
+            scheduleReconnect();
+            break;
+          }
+        }
+      }
+      if (sentCount > 0) {
+        showToast(`Sent ${sentCount} queued item${sentCount === 1 ? "" : "s"} to PC`);
+        await loadPocket(true);
+        setTimeout(() => $("uploadProgressWrap").classList.add("hidden"), 900);
+      }
+    } finally {
+      flushingOutbox = false;
+    }
   }
 
   function setCameraMenuOpen(open) {
@@ -579,7 +937,7 @@
   bindPickerInput("cameraInput", true);
   bindPickerInput("videoInput", true);
 
-  $("refreshBtn").onclick = loadPocket;
+  $("refreshBtn").onclick = () => attemptReconnect();
 
   function insertTextAtCursor(el, text) {
     if (!text) return;
@@ -607,7 +965,7 @@
     try {
       const clip = ev.clipboardData && ev.clipboardData.getData("text/plain");
       if (clip && !textInput.value) {
-        // Native browser paste handles insertion; no extra work needed.
+        // Native browser paste handles insertion.
       }
     } catch { }
   });
@@ -626,7 +984,6 @@
       } catch { }
     }
 
-    // HTTP fallback on Android/iOS where navigator.clipboard.readText() is blocked
     const prevValue = textInput.value;
     try {
       textInput.focus();
@@ -652,25 +1009,49 @@
     showToast("Tap inside the box and choose Paste");
   };
 
+  async function queueTextOffline(val) {
+    const ok = await outboxAdd({
+      id: "qt_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8),
+      kind: "text",
+      text: val,
+      sizeBytes: val.length,
+      shareToAll,
+      createdMs: Date.now()
+    });
+    if (ok) {
+      textInput.value = "";
+      clearPasteCue();
+      showToast("Queued — will send when PC turns on");
+    } else {
+      showToast("PC offline");
+    }
+  }
+
   $("sendTextBtn").onclick = async () => {
     const val = textInput.value.trim();
     if (!val) return;
+    if (!pcOnline) {
+      await queueTextOffline(val);
+      return;
+    }
     try {
       const res = await apiFetch("/api/text", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: val })
-      });
+        body: JSON.stringify({ text: val, shareToAll })
+      }, 10000);
       if (res.ok) {
         textInput.value = "";
         clearPasteCue();
         showToast("Sent to PC");
-        loadPocket();
+        loadPocket(true);
       } else {
         showToast("Send failed");
       }
     } catch {
-      showToast("PC offline");
+      setOnlineState(false, currentPcName);
+      await queueTextOffline(val);
+      scheduleReconnect();
     }
   };
 

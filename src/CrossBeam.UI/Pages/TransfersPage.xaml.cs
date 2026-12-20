@@ -35,10 +35,64 @@ public sealed partial class TransfersPage : Page
         if (_lastRevision == state.Revision)
             return;
         _lastRevision = state.Revision;
-        Render(state.Items);
+        PopulateRecipientCombo(state);
+        Render(state.Items, state.Devices);
     }
 
-    private void Render(List<PocketItem> items)
+    private void PopulateRecipientCombo(WorkerStateSnapshot state)
+    {
+        string? prevTag = (RecipientCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        RecipientCombo.Items.Clear();
+
+        if (state.Devices.Count == 0)
+        {
+            RecipientCombo.Items.Add(new ComboBoxItem { Content = "No phone paired", Tag = "default" });
+            RecipientCombo.SelectedIndex = 0;
+            RecipientCombo.IsEnabled = false;
+            return;
+        }
+
+        RecipientCombo.IsEnabled = true;
+        var defDev = state.Devices.FirstOrDefault(d => d.IsDefault) ?? state.Devices[0];
+        if (state.Devices.Count > 1)
+            RecipientCombo.Items.Add(new ComboBoxItem { Content = $"All phones ({state.Devices.Count})", Tag = "all" });
+
+        foreach (var dev in state.Devices)
+        {
+            bool online = state.OnlineDeviceIds.Contains(dev.Id, StringComparer.Ordinal);
+            string dot = online ? "● " : "";
+            string suffix = dev.IsDefault ? " · Default" : "";
+            RecipientCombo.Items.Add(new ComboBoxItem { Content = $"{dot}{dev.Name}{suffix}", Tag = dev.Id });
+        }
+
+        string wanted = !string.IsNullOrEmpty(prevTag)
+            ? prevTag
+            : (state.Settings.DeliveryMode == DeliveryMode.AllDevices && state.Devices.Count > 1 ? "all" : defDev.Id);
+
+        int sel = 0;
+        for (int i = 0; i < RecipientCombo.Items.Count; i++)
+        {
+            if (RecipientCombo.Items[i] is ComboBoxItem ci && string.Equals(ci.Tag as string, wanted, StringComparison.Ordinal))
+            {
+                sel = i;
+                break;
+            }
+        }
+        RecipientCombo.SelectedIndex = sel;
+    }
+
+    private List<string>? ResolveSelectedTargetIds()
+    {
+        var tag = (RecipientCombo.SelectedItem as ComboBoxItem)?.Tag as string;
+        var devices = WorkerClient.Instance.LatestState.Devices;
+        if (devices.Count == 0 || string.IsNullOrEmpty(tag) || tag == "default")
+            return null;
+        if (tag == "all")
+            return devices.Select(d => d.Id).ToList();
+        return [tag];
+    }
+
+    private void Render(List<PocketItem> items, IReadOnlyList<BondedDevice> devices)
     {
         var query = FilterBox.Text.Trim();
         int dirIdx = DirectionFilter.SelectedIndex;
@@ -67,7 +121,15 @@ public sealed partial class TransfersPage : Page
 
             var info = new StackPanel { Spacing = 2 };
             info.Children.Add(new TextBlock { Text = item.DisplayName, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
-            var dirLabel = item.Direction == TransferDirection.PcToPhone ? "PC → Phone" : "Phone → PC";
+            var dirLabel = item.Direction == TransferDirection.PcToPhone
+                ? (item.TargetDeviceIds.Count == 0
+                    ? "PC → All phones"
+                    : (devices.Count > 1 && item.TargetDeviceIds.Count >= devices.Count
+                        ? $"PC → All ({item.TargetDeviceIds.Count})"
+                        : "PC → " + string.Join(", ", item.TargetDeviceIds.Select(id => devices.FirstOrDefault(d => d.Id == id)?.Name ?? "Removed phone"))))
+                : ((!string.IsNullOrEmpty(item.SourceDeviceId)
+                    ? (devices.FirstOrDefault(d => d.Id == item.SourceDeviceId)?.Name ?? "Phone")
+                    : "Phone") + " → PC");
             info.Children.Add(new TextBlock
             {
                 Text = $"{dirLabel} · {item.Kind} · {WorkerClient.FormatBytes(item.SizeBytes)} · {item.Status} · {item.CreatedUtc.ToLocalTime():g}",
@@ -96,7 +158,7 @@ public sealed partial class TransfersPage : Page
                 }
                 else if (!string.IsNullOrEmpty(item.SourcePath))
                 {
-                    await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = [item.SourcePath] });
+                    await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = [item.SourcePath], TargetDeviceIds = ResolveSelectedTargetIds() });
                 }
             };
             actions.Children.Add(btn);
@@ -119,7 +181,7 @@ public sealed partial class TransfersPage : Page
     {
         var txt = TextBeamBox.Text.Trim();
         if (string.IsNullOrEmpty(txt)) return;
-        if (await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamText, new BeamTextPayload { Text = txt }))
+        if (await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamText, new BeamTextPayload { Text = txt, TargetDeviceIds = ResolveSelectedTargetIds() }))
             TextBeamBox.Text = string.Empty;
     }
 
@@ -130,7 +192,7 @@ public sealed partial class TransfersPage : Page
         WinRT.Interop.InitializeWithWindow.Initialize(picker, MainWindow.WindowHwnd);
         var files = await picker.PickMultipleFilesAsync();
         if (files is { Count: > 0 })
-            await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = files.Select(f => f.Path).ToList() });
+            await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = files.Select(f => f.Path).ToList(), TargetDeviceIds = ResolveSelectedTargetIds() });
     }
 
     private async void ClearHistoryBtn_Click(object sender, RoutedEventArgs e) =>
@@ -138,13 +200,13 @@ public sealed partial class TransfersPage : Page
 
     private void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (_initialized) Render(WorkerClient.Instance.LatestState.Items);
+        if (_initialized) Render(WorkerClient.Instance.LatestState.Items, WorkerClient.Instance.LatestState.Devices);
     }
 
     private void DirectionFilter_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_initialized && TransfersListPanel is not null)
-            Render(WorkerClient.Instance.LatestState.Items);
+            Render(WorkerClient.Instance.LatestState.Items, WorkerClient.Instance.LatestState.Devices);
     }
 
     private void DropZone_DragOver(object sender, DragEventArgs e)
@@ -160,13 +222,13 @@ public sealed partial class TransfersPage : Page
             var items = await e.DataView.GetStorageItemsAsync();
             var paths = items.Select(i => i.Path).Where(p => !string.IsNullOrWhiteSpace(p)).ToList();
             if (paths.Count > 0)
-                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = paths });
+                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamFiles, new BeamFilesPayload { Paths = paths, TargetDeviceIds = ResolveSelectedTargetIds() });
         }
         else if (e.DataView.Contains(StandardDataFormats.Text))
         {
             var text = await e.DataView.GetTextAsync();
             if (!string.IsNullOrWhiteSpace(text))
-                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamText, new BeamTextPayload { Text = text });
+                await WorkerClient.Instance.SendCommandAsync(IpcCommand.BeamText, new BeamTextPayload { Text = text, TargetDeviceIds = ResolveSelectedTargetIds() });
         }
     }
 }
